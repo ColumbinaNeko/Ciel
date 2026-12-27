@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.77"
 description = "BPM/offset detection for Ciel: independent Rust port of the Timing Analyzer 0.32.4 algorithm"
+license = "MIT"
 
 [lib]
 name = "ciel_bpm"

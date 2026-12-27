@@ -2,6 +2,7 @@
   "name": "ciel",
   "private": true,
   "version": "0.0.1",
+  "license": "MIT",
   "author": "ColumbinaNeko (https://github.com/ColumbinaNeko)",
   "repository": {
     "type": "git",

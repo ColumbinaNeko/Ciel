@@ -3,6 +3,7 @@
 name = "ciel"
 version = "0.0.1"
 description = "Ciel desktop shell"
+license = "MIT"
 edition = "2021"
 rust-version = "1.77.2"
 
