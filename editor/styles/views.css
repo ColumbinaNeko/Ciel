@@ -1,0 +1,170 @@
+/* 设计 / 时序视图与它们用到的控件外观：页签、胶囊、表面卡、敲击涟漪、浮层入场。 */
+:where(.ce-root) .ui-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--ce-control-line);
+}
+:where(.ce-root) .ui-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: var(--ce-control-h-md);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--ce-control-radius) var(--ce-control-radius) 0 0;
+  background: transparent;
+  color: rgb(var(--ce-slate-400));
+  font-size: var(--ce-text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--ce-motion-quick) var(--ce-ease-standard), color var(--ce-motion-quick) var(--ce-ease-standard);
+}
+:where(.ce-root) .ui-tab-sm { height: var(--ce-control-h-sm); font-size: var(--ce-text-xs); }
+:where(.ce-root) .ui-tab:hover { background: var(--ce-control-hover); color: rgb(var(--ce-slate-200)); }
+:where(.ce-root) .ui-tab[aria-selected="true"] { color: #ffffff; }
+:where(.ce-root) .ui-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: -1px;
+  left: 8px;
+  height: 2px;
+  border-radius: 2px;
+  background: #ffffff;
+}
+:where(.ce-root) .ui-tab:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: -2px; }
+
+:where(.ce-root) .ui-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--ce-control-line);
+  border-radius: 9999px;
+  background: transparent;
+  color: rgb(var(--ce-slate-400));
+  font-size: var(--ce-text-xs);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color var(--ce-motion-quick) var(--ce-ease-standard), border-color var(--ce-motion-quick) var(--ce-ease-standard), color var(--ce-motion-quick) var(--ce-ease-standard);
+}
+:where(.ce-root) .ui-chip:hover:not(:disabled) { background: var(--ce-control-hover); color: rgb(var(--ce-slate-200)); }
+:where(.ce-root) .ui-chip[aria-pressed="true"] { border-color: transparent; background: rgb(255 255 255 / 12%); color: #ffffff; }
+:where(.ce-root) .ui-chip:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: 2px; }
+:where(.ce-root) .ui-chip:disabled { cursor: not-allowed; opacity: 0.4; }
+
+:where(.ce-root) .ui-surface {
+  border: 1px solid var(--ce-control-line);
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.025);
+}
+
+@keyframes ce-tap-ring {
+  from { opacity: 0.55; transform: scale(0.92); }
+  to { opacity: 0; transform: scale(1.55); }
+}
+:where(.ce-root) .tap-ring { animation: ce-tap-ring 400ms ease-out forwards; }
+
+@keyframes ce-view-panel-enter {
+  from { opacity: 0.55; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+:where(.ce-root) .view-enter .app-card-rail { animation: ce-view-panel-enter 200ms var(--ce-ease-emphasized) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.ce-root) .view-enter .app-card-rail { animation: none; }
+  :where(.ce-root) .tap-ring { animation-duration: 1ms; }
+}
+
+/* 时序页两张面板：比通用的 app-card-rail 亮一档，避免满屏近黑的玻璃。 */
+:where(.ce-root) .timing-view .app-card-rail {
+  border-color: rgb(255 255 255 / 12%);
+  background: linear-gradient(180deg, rgb(50 55 74 / 78%), rgb(30 34 48 / 86%));
+}
+
+/* 工作区顶部的 编辑 / 设计 / 时序 页签：选中项底部一条白色短横线。 */
+:where(.ce-root) .ce-top-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: rgb(var(--ce-slate-400));
+  font-size: var(--ce-text-xs);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color var(--ce-motion-quick) var(--ce-ease-standard);
+}
+:where(.ce-root) .ce-top-tab:hover { color: rgb(var(--ce-slate-200)); }
+:where(.ce-root) .ce-top-tab[aria-selected="true"] { color: rgb(var(--ce-slate-100)); }
+:where(.ce-root) .ce-top-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: #ffffff;
+}
+:where(.ce-root) .ce-top-tab:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: -4px; border-radius: 6px; }
+
+/* 时序工作台：两张浮卡（左时间点 / 右 BPM 测量）盖在封面背景上，沿用设计页的玻璃语言。 */
+:where(.ce-root) .timing-sheet {
+  width: 100%;
+  max-width: 1260px;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+:where(.ce-root) .timing-sheet > header {
+  background: transparent;
+  padding: 4px 8px 12px;
+  border-bottom: 0;
+}
+:where(.ce-root) .timing-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.06fr) minmax(0, 0.94fr);
+  gap: 0.875rem;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+}
+:where(.ce-root) .timing-split > .timing-split-col {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: 14px 20px 16px;
+  border-radius: 18px;
+  border: 1px solid rgb(255 255 255 / 9%);
+  background: linear-gradient(180deg, rgb(34 38 54 / 80%), rgb(20 23 35 / 86%));
+  box-shadow: 0 20px 60px rgb(0 0 0 / 36%), inset 0 1px 0 rgb(255 255 255 / 6%);
+  backdrop-filter: blur(26px) saturate(1.2);
+}
+:where(.ce-root) .timing-split > .timing-split-col::-webkit-scrollbar { display: none; }
+/* 列内分区不再带 CARD 的顶部边框/内边距：列头下面直接接内容，只用 flex gap 分隔。 */
+:where(.ce-root) .timing-split .timing-split-col > section { border: 0; padding: 0; margin: 0; border-radius: 0; background: transparent; }
+@media (max-width: 1000px) {
+  :where(.ce-root) .timing-split { grid-template-columns: minmax(0, 1fr); height: auto; }
+  :where(.ce-root) .timing-split > .timing-split-col { overflow-y: visible; }
+}
+/* 设计页侧栏：提高底色不透明度与文字对比度，亮封面上也看得清。 */
+:where(.ce-root) .design-view .app-card-rail {
+  border-color: rgb(255 255 255 / 12%);
+  background: linear-gradient(180deg, rgb(34 38 54 / 88%), rgb(20 23 35 / 92%));
+  box-shadow: 0 18px 60px rgb(0 0 0 / 38%), inset 0 1px 0 rgb(255 255 255 / 5%);
+  backdrop-filter: blur(22px) saturate(1.15);
+}
+:where(.ce-root) .design-view .app-card-rail .text-slate-400 { color: rgb(203 213 225 / 0.92); }
+:where(.ce-root) .design-view .app-card-rail .text-slate-500 { color: rgb(203 213 225 / 0.75); }

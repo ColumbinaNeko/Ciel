@@ -1,0 +1,58 @@
+/* Ciel 编辑器动效：对话菜单、变速面板、布局页、打击音效条的入场与退场。 */
+@keyframes ce-menu-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes ce-hitsound-in {
+  from { opacity: 0; transform: translate(-50%, 140%); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+@keyframes ce-hitsound-out {
+  from { opacity: 1; transform: translate(-50%, 0); }
+  to { opacity: 0; transform: translate(-50%, 140%); }
+}
+@keyframes ce-layout-panel {
+  from { opacity: 0; transform: translateX(-100%); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes ce-layout-page {
+  from { opacity: 0; transform: translateX(-12px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes ce-rate-in {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes ce-rate-out {
+  from { opacity: 1; transform: translateX(0); }
+  to { opacity: 0; transform: translateX(-12px); }
+}
+:where(.ce-root) .menu-pop-in { transform-origin: top right; animation: ce-menu-pop var(--ce-motion-enter) var(--ce-ease-emphasized) both; }
+:where(.ce-root) .hitsound-bar-in { animation: ce-hitsound-in 240ms var(--ce-ease-emphasized); }
+:where(.ce-root) .hitsound-bar-out { animation: ce-hitsound-out 200ms var(--ce-ease-exit) forwards; }
+:where(.ce-root) .layout-panel-in { animation: ce-layout-panel 300ms var(--ce-ease-emphasized); }
+:where(.ce-root) .layout-page-in { animation: ce-layout-page 180ms var(--ce-ease-emphasized); }
+:where(.ce-root) .rate-panel-in { animation: ce-rate-in 220ms var(--ce-ease-emphasized); }
+:where(.ce-root) .rate-panel-out { animation: ce-rate-out 180ms var(--ce-ease-exit) forwards; }
+@media (prefers-reduced-motion: reduce) {
+  :where(.ce-root) .menu-pop-in,
+  :where(.ce-root) .hitsound-bar-in,
+  :where(.ce-root) .hitsound-bar-out,
+  :where(.ce-root) .layout-panel-in,
+  :where(.ce-root) .layout-page-in,
+  :where(.ce-root) .rate-panel-in,
+  :where(.ce-root) .rate-panel-out { animation-duration: 1ms; }
+  :where(.ce-root) .rate-panel-reveal,
+  :where(.ce-root) .rate-panel-reveal[data-open="true"] { transition-duration: 1ms; }
+  :where(.ce-root) .ui-slider-fill,
+  :where(.ce-root) .ui-slider-thumb,
+  :where(.ce-root) .ui-switch-pill { transition-duration: 1ms; }
+}
+
+@keyframes ce-open-editor { from { opacity: .55; } }
+@keyframes ce-open-diffs { from { opacity: 0; clip-path: inset(0 0 100%); } to { opacity: 1; clip-path: inset(0); } }
+@media (prefers-reduced-motion: no-preference) {
+  .ce-root[data-performance="off"] { animation: ce-open-editor 200ms ease-out; }
+  .ce-root[data-performance="off"] .ce-difficulty-list { animation: ce-open-diffs 160ms ease-out; }
+  .ce-root[data-performance="off"] nav.app-card-rail { transition: width 180ms ease-out; }
+}

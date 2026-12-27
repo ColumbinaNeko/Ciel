@@ -1,0 +1,28 @@
+/* Inspector (map settings) fields: scoped grid and control sizing; no global input overrides. */
+.ce-ms-wrap { display: flex; flex-direction: column; gap: 12px; }
+.ce-ms-sections { display: flex; flex-direction: column; }
+.ce-ms-section { padding: 12px 0; border-top: 1px solid rgb(255 255 255 / 8%); }
+.ce-ms-section:first-child { padding-top: 0; border-top: 0; }
+.ce-ms-section:last-child { padding-bottom: 0; }
+.ce-ms-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 12px; row-gap: 10px; }
+.ce-ms-grid-1 { grid-template-columns: minmax(0, 1fr); }
+.ce-ms-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ce-ms-gap-top { margin-top: 10px; }
+.ce-ms-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ce-ms-field-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; font-weight: 500; color: #cbd5e1; }
+.ce-ms-control { display: block; min-width: 0; }
+.ce-ms-control input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+  border: 1px solid var(--ce-control-line);
+  border-radius: var(--ce-control-radius);
+  background: var(--ce-control-face);
+  color: rgb(var(--ce-slate-100));
+  outline: none;
+}
+.ce-ms-control input:focus-visible { border-color: var(--ce-control-focus); box-shadow: 0 0 0 1px var(--ce-control-focus); }
