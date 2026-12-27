@@ -1,0 +1,12 @@
+import { spawn } from "node:child_process";
+import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync } from "node:fs";
+const out = resolve(process.argv[2] ?? "debug/screenshots/shot.png");
+mkdirSync(dirname(out), { recursive: true });
+const url = process.argv[3] ?? "http://127.0.0.1:5174/";
+const edge = ["C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe","C:/Program Files/Microsoft/Edge/Application/msedge.exe"].find((p) => existsSync(p));
+const child = spawn(edge, ["--headless=new","--disable-gpu","--hide-scrollbars","--no-first-run","--no-default-browser-check","--user-data-dir="+resolve("node_modules/.cache/shot-profile"),"--window-size=1440,900","--virtual-time-budget=6000","--screenshot="+out,url], { stdio: "ignore" });
+await Promise.race([new Promise((r) => child.once("exit", r)), new Promise((r) => setTimeout(r, 16000))]);
+if (child.exitCode === null) child.kill();
+console.log(existsSync(out) ? out : "no screenshot");
+process.exit(0);

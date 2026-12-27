@@ -1,0 +1,53 @@
+import { createRequire } from "node:module";
+import { mkdtempSync, readFileSync, readdirSync, statSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, extname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+const require = createRequire(import.meta.url);
+const esbuild = require("esbuild");
+const root = fileURLToPath(new URL("..", import.meta.url));
+const dir = mkdtempSync(join(tmpdir(), "ciel-i18n-check-"));
+const out = join(dir, "dict.mjs");
+esbuild.buildSync({ stdin: { contents: "export { zh } from './editor/i18n/zh'; export { en } from './editor/i18n/en'; export { settingsZh, settingsEn } from './main/settings/i18n';", resolveDir: root, loader: "ts" }, bundle: true, format: "esm", platform: "node", outfile: out, logLevel: "silent" });
+const { zh, en, settingsZh, settingsEn } = await import(pathToFileURL(out).href);
+let pass = 0, fail = 0; const ok = (c, name) => { if (c) pass++; else { fail++; console.error("FAIL", name); } };
+const zk = Object.keys(zh).sort(), ek = Object.keys(en).sort();
+ok(zk.length > 100, "editor dictionaries loaded (" + zk.length + " keys)");
+ok(zk.length === ek.length, "zh/en key counts match");
+const missing = zk.filter((k) => !(k in en)), extra = ek.filter((k) => !(k in zh));
+ok(missing.length === 0, "keys missing in en: " + missing.join(","));
+ok(extra.length === 0, "keys extra in en: " + extra.join(","));
+const ph = (s) => [...String(s).matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
+const badPh = zk.filter((k) => ph(zh[k]) !== ph(en[k]));
+ok(badPh.length === 0, "placeholder sets differ: " + badPh.join(","));
+const emptyEn = ek.filter((k) => !String(en[k]).trim());
+ok(emptyEn.length === 0, "empty en values: " + emptyEn.join(","));
+const sameLiteral = ek.filter((k) => en[k] === zh[k]).length;
+ok(sameLiteral < ek.length * 0.25, "too many english values equal chinese (" + sameLiteral + ")");
+function walk(d, acc = []) { for (const name of readdirSync(d)) { const p = join(d, name); if (statSync(p).isDirectory()) walk(p, acc); else if (/\.(ts|tsx)$/.test(name)) acc.push(p); } return acc; }
+const files = walk(join(root, "editor")).filter((p) => !p.includes(join("editor", "i18n")));
+const used = new Map();
+const re = /\bt\(\s*"([A-Za-z0-9_.]+)"\s*[,)]/g;
+for (const f of files) { const src = readFileSync(f, "utf8"); for (const m of src.matchAll(re)) if (!used.has(m[1])) used.set(m[1], f.slice(root.length + 1)); }
+const unknown = [...used.keys()].filter((k) => !(k in zh) || !(k in en));
+ok(unknown.length === 0, "t() keys missing from dictionaries: " + unknown.map((k) => k + " @ " + used.get(k)).join(", "));
+ok(used.size > 100, "static t() usage scanned (" + used.size + " keys)");
+// ---- settings page dictionaries ----
+const szk = Object.keys(settingsZh).sort(), sek = Object.keys(settingsEn).sort();
+ok(szk.length > 50, "settings dictionaries loaded (" + szk.length + " keys)");
+ok(szk.length === sek.length && sek.every((k) => szk.includes(k)), "settings key sets match");
+const sbad = szk.filter((k) => ph(settingsZh[k]) !== ph(settingsEn[k]));
+ok(sbad.length === 0, "settings placeholder sets differ: " + sbad.join(","));
+const sEmpty = sek.filter((k) => !String(settingsEn[k]).trim());
+ok(sEmpty.length === 0, "empty settings en values: " + sEmpty.join(","));
+const sSame = sek.filter((k) => settingsEn[k] === settingsZh[k]);
+ok(sSame.length < sek.length * 0.35, "too many identical settings values (" + sSame.length + ")");
+const stFiles = walk(join(root, "main", "settings")).filter((p) => !p.endsWith("i18n.ts"));
+const stUsed = new Map();
+const stRe = /\bts\(\s*"([A-Za-z0-9_.]+)"\s*[,)]/g;
+for (const f2 of stFiles) { const src = readFileSync(f2, "utf8"); for (const m of src.matchAll(stRe)) if (!stUsed.has(m[1])) stUsed.set(m[1], f2.slice(root.length + 1)); }
+const stUnknown = [...stUsed.keys()].filter((k) => !(k in settingsZh) || !(k in settingsEn));
+ok(stUnknown.length === 0, "ts() keys missing from settings dictionaries: " + stUnknown.map((k) => k + " @ " + stUsed.get(k)).join(", "));
+rmSync(dir, { recursive: true, force: true });
+console.log(`check:i18n ${pass} passed, ${fail} failed`);
+if (fail > 0) process.exit(1);
