@@ -1,0 +1,31 @@
+/* 合谱画布：添加列表 + 谱包元信息 */
+.cmp-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(18rem, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 980px) { .cmp-grid { grid-template-columns: minmax(0, 1fr); } }
+.cmp-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px; border-radius: 14px; background: rgba(8, 12, 22, 0.26); border: 1px solid rgba(255, 255, 255, 0.10); }
+.cmp-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: #eef3ff; }
+.cmp-title::before { content: ""; width: 3px; height: 12px; border-radius: 2px; background: var(--ciel-accent, #7c93e8); }
+.cmp-file-input { display: none; }
+.cmp-file-btn { display: inline-flex; align-items: center; gap: 8px; width: fit-content; height: 34px; padding: 0 13px; border-radius: 9px; font-size: 12px; color: #f2f6ff; background: rgba(255, 255, 255, 0.10); border: 1px solid rgba(255, 255, 255, 0.14); cursor: pointer; transition: background 0.15s, border-color 0.15s; }
+.cmp-file-btn:hover { background: rgba(255, 255, 255, 0.17); border-color: rgba(255, 255, 255, 0.22); }
+.cmp-empty { margin: 0; font-size: 11.5px; color: #a7b6d2; }
+.cmp-list { display: flex; flex-direction: column; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.cmp-item { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 11px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); }
+.cmp-item-row { display: flex; align-items: center; gap: 8px; }
+.cmp-input { box-sizing: border-box; width: 100%; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; color: #eef3ff; background: rgba(6, 10, 20, 0.42); border: 1px solid rgba(255, 255, 255, 0.10); outline: none; transition: border-color 0.15s, box-shadow 0.15s; }
+.cmp-input::placeholder { color: rgba(255, 255, 255, 0.32); }
+.cmp-input:focus { border-color: rgba(124, 147, 232, 0.65); box-shadow: 0 0 0 2px rgba(124, 147, 232, 0.18); }
+.cmp-input:disabled { opacity: 0.55; cursor: not-allowed; }
+.cmp-btn { flex: none; height: 30px; padding: 0 11px; border-radius: 8px; font-size: 11.5px; color: #dfe8fb; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.12); cursor: pointer; transition: background 0.15s; }
+.cmp-btn:hover { background: rgba(255, 255, 255, 0.14); }
+.cmp-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmp-chip { max-width: 100%; height: 26px; padding: 0 9px; border-radius: 7px; font-size: 11px; color: #cfdcf4; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.08); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background 0.15s; }
+.cmp-chip:hover { background: rgba(255, 255, 255, 0.13); }
+.cmp-res { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 10.5px; color: #9fb0cc; }
+.cmp-form { display: flex; flex-direction: column; gap: 11px; }
+.cmp-form-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.cmp-label { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 11px; color: #b6c3dc; }
+.cmp-error { font-size: 11.5px; color: #ffb3b3; }
+.cmp-submit { height: 36px; width: 100%; margin-top: 2px; border-radius: 10px; font-size: 12.5px; font-weight: 600; color: #fff; background: linear-gradient(180deg, rgba(124, 147, 232, 0.88), rgba(108, 126, 220, 0.88)); border: 1px solid rgba(124, 147, 232, 0.55); cursor: pointer; transition: filter 0.15s; }
+.cmp-submit:hover:not(:disabled) { filter: brightness(1.1); }
+.cmp-submit:disabled { opacity: 0.45; cursor: not-allowed; }
+.cmp-item-title { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; font-size: 12.5px; color: #eef3ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
