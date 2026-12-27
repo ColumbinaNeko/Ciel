@@ -1,0 +1,41 @@
+{
+  "name": "ciel",
+  "private": true,
+  "version": "0.0.1",
+  "author": "ColumbinaNeko (https://github.com/ColumbinaNeko)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ColumbinaNeko/Ciel.git"
+  },
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "dev:web": "vite --open=false",
+    "dev:desktop": "npm run tauri -- dev",
+    "build:desktop": "npm run tauri -- build --no-bundle",
+    "tauri": "tauri",
+    "check:core": "node scripts/check-core.mjs",
+    "check:formats": "node scripts/check-formats.mjs",
+    "check:mapcheck": "node scripts/check-mapcheck.mjs",
+    "check:i18n": "node scripts/check-i18n.mjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@types/js-yaml": "^4.0.9",
+    "js-yaml": "^5.6.1",
+    "jszip": "^3.10.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.0"
+  }
+}

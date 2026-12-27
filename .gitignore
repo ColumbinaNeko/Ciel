@@ -1,0 +1,11 @@
+node_modules/
+dist/
+ciel_data/
+debug/screenshots/
+src-tauri/target/
+src-tauri/gen/
+crates/*/target/
+crates/*/Cargo.lock
+*.log
+Thumbs.db
+.DS_Store

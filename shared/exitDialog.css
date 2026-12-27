@@ -1,0 +1,36 @@
+dialog.ciel-exit {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: min(350px, calc(100vw - 32px));
+  padding: 24px 20px 18px;
+  background: #1c1f2a;
+  color: #f1f3fc;
+  text-align: center;
+  text-shadow: none;
+  border: 1px solid #ffffff1f;
+  border-radius: 16px;
+  box-shadow: 0 16px 54px #0006;
+}
+.ciel-exit::backdrop { background: #05081480; }
+.ciel-exit[data-performance="off"]::backdrop { backdrop-filter: blur(4px); }
+.ciel-exit h2 { margin: 0; font-size: 17px; font-weight: 650; }
+.ciel-exit p { margin: 8px 0 0; font-size: 13px; color: #bcc4d8; }
+.ciel-exit-actions { margin-top: 22px; display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.ciel-exit-actions button { min-width: 76px; padding: 8px 14px; border-radius: 8px; border: 0; background: #ffffff0e; color: #dfe4f2; font-size: 13px; cursor: pointer; }
+.ciel-exit-actions .discard { background: #e8798615; color: #f2a3ab; }
+.ciel-exit-actions .confirm { background: #a6b9fa; color: #121727; font-weight: 600; }
+.ciel-exit-actions button:enabled:hover { filter: brightness(1.15); }
+.ciel-exit-actions button:focus-visible { outline: 2px solid #acbffd; outline-offset: 2px; }
+.ciel-exit-actions button:disabled { opacity: .6; cursor: wait; }
+@keyframes ciel-dialog { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes ciel-dim { from { opacity: 0; } to { opacity: 1; } }
+@keyframes ciel-dismiss { to { opacity: 0; transform: scale(.96); } }
+@keyframes ciel-undim { to { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .ciel-exit[open][data-performance="off"] { animation: ciel-dialog 180ms ease-out both; }
+  .ciel-exit[open][data-performance="off"]::backdrop { animation: ciel-dim 180ms ease-out both; }
+  .ciel-exit[open][data-performance="off"].leaving { animation: ciel-dismiss 120ms ease-in both; }
+  .ciel-exit[open][data-performance="off"].leaving::backdrop { animation: ciel-undim 120ms ease-in both; }
+}

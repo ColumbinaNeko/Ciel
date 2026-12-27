@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Ciel</title>
+  <link rel="icon" type="image/png" href="/ciel.png" />
+  <style>
+    html, body { margin: 0; background: #0c0d12; }
+    #boot-retry { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); color: #eef2ff; background: #303950; border: 0; padding: 10px 16px; border-radius: 8px; cursor: pointer; }
+    @media (prefers-reduced-motion: no-preference) {
+      .ciel-revealed #root { animation: library-reveal 300ms ease-out; }
+    }
+    @keyframes library-reveal { from { filter: brightness(.78); } to { filter: brightness(1); } }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <button id="boot-retry" type="button" hidden></button>
+  <script>
+    const retry = document.getElementById("boot-retry");
+    retry.textContent = navigator.language.startsWith("zh") ? "启动失败，重试" : "Startup failed. Retry";
+    retry.onclick = () => location.reload();
+    document.addEventListener("error", event => {
+      if (event.target?.matches?.('script[type="module"]')) retry.hidden = false;
+    }, true);
+  </script>
+  <script type="module" src="/app/main.tsx"></script>
+</body>
+</html>
