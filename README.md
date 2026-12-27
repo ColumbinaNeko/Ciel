@@ -1,0 +1,155 @@
+<div align="center">
+  <img src="public/ciel.png" alt="Ciel" width="128" />
+
+  # Ciel
+
+  **本地优先的 osu!mania 曲库管理与谱面编辑器**
+
+  浏览曲库、试听收藏、编辑 4K/7K 谱面，也能管理时序、生成变速难度与转换格式。
+</div>
+
+---
+
+## 关于 Ciel
+
+Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：它把本机的 osu! 曲库（`Songs` 目录）读进来，让浏览、整理、试听、改谱、导出一气呵成。桌面版基于 **Tauri 2 + React + TypeScript**，同时保留一套用于开发和预览的 **Web 版**。
+
+曲库、项目与设置都保存在本机，不需要账号，也不依赖云端服务。当前版本为 `0.0.1`，仍在持续开发中。
+
+---
+
+## 功能
+
+### 曲库
+
+- **多视图浏览**：谱面集、艺术家、歌单、最近播放、最近编辑；支持搜索、键数/收藏等筛选、多种排序与列表/紧凑/网格布局。
+- **本地曲库扫描**：读取本地 osu! `Songs` 目录；Rust 后台线程分批扫描并缓存结果，启动直接读缓存，手动「重新扫描」时按文件指纹做增量刷新。
+- **播放**：试听、进度拖动、音量与倍速；顺序播放、列表循环、单曲循环，播放队列跟随当前可见列表。同一套谱面的多个音频可分别作为曲目播放。
+- **整理与记录**：收藏、歌单与歌单详情；最近播放（按音频去重）和最近编辑；右侧检查器快速查看曲目信息。
+- **曲库导入**：可直接拖入 `.osu` 文件；支持切换曲库目录并记住上次选择。
+
+### 谱面编辑器
+
+- **三个工作视图**：
+  - **编辑**：mania 画布、音符工具与底部时间轴/播放控制；
+  - **设计**：替换或移除曲目背景、音频、视频，并预览设计效果；
+  - **时序**：时序点列表、BPM 测量、节拍器、预览时间与波形/时间轴校对。
+- **写谱工具**：Note / Hold（长条）、选择与放置工具、矩形框选、Shift 叠选、拖动/微调、批量工具（镜像、倒转、缩放、位移等）。
+- **吸附系统**：1/1–1/16 常用分度、自定义分度与自由模式，可独立开关网格吸附。
+- **变速难度（Rate）**：基于原谱创建不同倍率的难度；试听支持 25/50/75/100% 速度，可保持音高。
+- **撤销/重做与版本**：每个文档维护编辑历史；版本快照覆盖整套项目，可手动或定时创建并恢复；支持关闭/返回时的未保存保护。
+- **参考模式**：选择另一难度作为只读参考并排查看，也可交换当前与参考位置。
+- **书签与检查**：时间点书签与跳转；谱面检查、技能分布图、PP 计算与谱面总览。
+- **BPM 辅助检测（桌面版）**：从当前音频估算整首单一 BPM 与 offset，或给定 BPM 只测 offset；结果先预览，确认后才应用到红线。适合整首节拍稳定的曲目，变速/多 BPM 仅作参考。
+- **设计资源持久化**：替换的背景、音频、视频随曲目保存并在重新打开时恢复；以 set 为单位作用于整套谱面。
+- **保存**：桌面端编辑来自曲库的谱面时，直接写回原曲目文件夹里的 `.osu`（新建的 Rate 难度写为同目录新文件，替换的背景/音频/视频也写入同目录）；Web 版与本地导入项目保存到本地项目数据。
+
+### 项目与格式
+
+- **项目页**：新建项目、导入谱面包、把多套谱面合成一套，或按时间轴拼接成马拉松谱面。
+- **导入**：`.osu`、`.osz`、StepMania `.sm`、Quaver `.qua`、Malody `.mc`，以及项目级 `.mcz` / `.qp` / `.zip`。
+- **导出**：`.osu`、`.osz`、StepMania `.sm`、Quaver `.qua`、Malody `.mc` 等，可导出整套谱面的多个难度。
+
+### 数据与备份
+
+- **本地优先**：桌面版数据和设置默认位于 `%APPDATA%\app.ciel.desktop\ciel_data\`，可在「设置 → 通用 → 存储」修改位置；Web 版保存在浏览器本地。
+- **事务式桌面持久化**：保存时先写入完整的新数据代并校验，再切换指针；保留最近几代，减少写到一半损坏数据的风险。
+- **备份**：设置页可导出/恢复 `ciel-backup-YYYYMMDD.zip`，包含 Ciel 的设置、收藏、歌单、本地项目、书签、版本快照与预设等。
+
+---
+
+## 技术栈
+
+| 层 | 选型 |
+| --- | --- |
+| 桌面壳 | Tauri 2（Rust），无边框窗口、原生对话框 |
+| 界面 | React 18 + TypeScript 5.6 + Vite 6，手写 CSS 与设计 token |
+| 音频与播放 | Web Audio / `<audio>` 封装，全局唯一 MediaService |
+| 曲库与格式 | Rust 后台扫描、缓存与文件读取；前端解析/序列化 osu!、StepMania、Quaver、Malody |
+| BPM 检测 | `crates/ciel-bpm`：Symphonia 解码 + rustfft 的独立 Rust 实现 |
+| 数据打包 | JSZip、js-yaml |
+| 运行平台 | Windows 10/11 桌面版（需要 WebView2 Runtime）；Web 版供开发/预览 |
+
+---
+
+## 快速开始
+
+### 环境要求
+
+- Node.js 18+（建议 20 或 22+）
+- 桌面端还需要 Rust 1.77.2+ 与 Windows 上 Tauri 的构建依赖（WebView2、MSVC 或 MinGW 均可）
+
+### 安装与启动
+
+```bash
+npm install
+
+# Web 开发版（Vite dev server，默认 http://localhost:5174/）
+npm run dev:web
+
+# 桌面开发版
+npm run dev:desktop
+```
+
+Web 开发服务器通过 Vite 中间件读取 `debug/Songs/` 下的测试曲库；这个目录不随仓库发布，可自行放入测试谱面，或修改 `vite.config.ts` 中的路径。
+
+### 构建
+
+```bash
+npm run build          # 类型检查 + 构建 Web 前端到 dist/
+npm run build:desktop  # 构建桌面 release → src-tauri/target/release/ciel.exe
+```
+
+当前桌面配置只输出单个 `ciel.exe`（`bundle.active = false`），前端资源已嵌入；需要安装包时可在 `tauri.conf.json` 打开 bundle 后再执行 `tauri build`。
+
+### 测试与检查
+
+```bash
+npm run check:core      # 核心逻辑、队列、MediaService
+npm run check:formats   # osu!/SM/Quaver/Malody 解析与序列化
+npm run check:mapcheck  # 谱面检查
+npm run check:i18n      # 中英文案完整性
+node scripts/check-audit.mjs  # 审计回归
+npx tsc --noEmit
+npx vite build
+
+# Rust 单测
+cargo test --manifest-path src-tauri/Cargo.toml --release
+cargo test --manifest-path crates/ciel-bpm/Cargo.toml --release
+```
+
+---
+
+## 项目结构
+
+```text
+Ciel/
+├─ app/                应用入口、外壳、主题与 i18n、设置存储门面、窗口控制
+├─ editor/             编辑器界面、画布、时间轴、编辑状态、版本与设计/时序视图
+│  ├─ features/         画布 ManiaEditor、底部时间轴、面板与各种工具
+│  ├─ hooks/            时钟、快捷键、波形、节拍器等 React hooks
+│  ├─ lib/              解析、序列化、几何、时序、评分、预设、导出等纯逻辑
+│  └─ styles/           编辑器样式
+├─ main/               曲库与设置界面、播放器、检查器、项目页（合谱/马拉松/导出）
+├─ media/              MediaService 与播放队列
+├─ shared/             备份、格式转换、设置 schema 等跨模块代码
+├─ src-tauri/          Rust 桌面壳：扫描、缓存、文件读写/写回、资源协议、BPM 检测
+├─ crates/ciel-bpm/    独立 Rust BPM/offset 检测 crate
+├─ scripts/            校验脚本与构建辅助
+├─ debug/              本地测试夹具与诊断工具（测试曲库与临时截图不入库）
+├─ public/             图标与静态资源
+└─ docs/               开发与审核流程等工作文档
+```
+
+更多开发约定见 [开发、验证与审核流程](docs/WORKFLOW.md)。
+
+---
+
+## 当前状态
+
+- 版本：`0.0.1`，开发中。
+- 平台：Windows 桌面版（Tauri 2）；Web 版用于开发与预览。
+- 尚未配置安装包打包与代码签名；直接分发 `ciel.exe` 时需要目标机器安装 WebView2 Runtime，且可能触发系统 SmartScreen 提示。
+- 仍在完善的方向包括：SV 工具与更完整的时序编辑、Web 端持久化容量与可靠性、更多界面与格式细节。
+
+欢迎试用与反馈，一起把 Ciel 打磨成顺手的 mania 写谱工具。
