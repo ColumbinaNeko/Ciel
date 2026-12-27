@@ -1,0 +1,14 @@
+[package]
+name = "ciel-bpm"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+description = "BPM/offset detection for Ciel: independent Rust port of the Timing Analyzer 0.32.4 algorithm"
+
+[lib]
+name = "ciel_bpm"
+path = "src/lib.rs"
+
+[dependencies]
+rustfft = "6"
+symphonia = { version = "0.5", features = ["mp3", "wav", "flac", "ogg", "vorbis", "pcm", "aac", "isomp4"] }

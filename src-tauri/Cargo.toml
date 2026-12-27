@@ -1,0 +1,31 @@
+# Ciel 最小桌面壳（Tauri 2）。仅负责读取本地曲库与谱面，业务逻辑仍在前端。
+[package]
+name = "ciel"
+version = "0.0.1"
+description = "Ciel desktop shell"
+edition = "2021"
+rust-version = "1.77.2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-frame = "1.1.8"
+serde = { version = "1", features = ["derive"] }
+base64 = "0.21"
+serde_json = "1"
+ciel-bpm = { path = "../crates/ciel-bpm" }
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Dwm", "Win32_Foundation"] }
+
+# 本机内存有限：dev 不留 debuginfo；release 关闭 LTO 并放开并行 codegen。
+[profile.dev]
+debug = 0
+
+[profile.release]
+lto = false
+codegen-units = 16
+opt-level = 2
+strip = true

@@ -1,0 +1,4 @@
+# Windows GNU 工具链（MinGW）的链接器与归档器；需 PATH 中有 gcc / ar（例如 E:\local_data\MinGW 13.2.0\bin）。
+[target.x86_64-pc-windows-gnu]
+linker = "gcc"
+ar = "ar"
