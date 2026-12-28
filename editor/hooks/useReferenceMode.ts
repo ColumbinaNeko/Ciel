@@ -7,6 +7,7 @@ import { mergeReferenceSnapshot, type ReferenceSnapshot } from "../lib/reference
 import { parseOsu } from "../osu";
 import { chartToManiaNotes } from "../useSetRatings";
 import { toTimingPoints } from "../lib/osuChartTiming";
+import { setKey } from "../../app/setIdentity";
 
 export type ReferenceChartData = ReferenceSnapshot;
 
@@ -51,7 +52,7 @@ export function useReferenceMode({ suite, currentDiff, keys, ratings, railOpen, 
   const activeAudioKey = ((currentDiff?.audio || suite?.audio || "").trim());
   const referenceOptions = useMemo(
     () => (suite
-      ? referenceCandidates({ diffs: suite.diffs, activeFile: currentDiff?.file ?? null, activeKeys: keys, activeAudio: activeAudioKey, setAudio: suite.audio, ratings, folder: suite.folder })
+      ? referenceCandidates({ diffs: suite.diffs, activeFile: currentDiff?.file ?? null, activeKeys: keys, activeAudio: activeAudioKey, setAudio: suite.audio, ratings, scope: setKey(suite) })
       : []),
     [suite, currentDiff?.file, keys, activeAudioKey, ratings],
   );

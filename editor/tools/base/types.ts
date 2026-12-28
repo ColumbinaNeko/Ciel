@@ -7,6 +7,9 @@ export type RatePreview = { rate: number; keepPitch: boolean };
 export type ToolContext = {
   difficultyName: string;
   bpm: number;
+  /** Rate 面板：当前难度的累计倍率（名称预览用：输入倍率 × 已有倍率）。 */
+  rateScale?: number;
+  existingNames?: readonly string[];
   /** Rate tool: create an in-memory rated difficulty. */
   onCreateRate?: (rate: number) => string | null;
   /** Rate tool: hand its preview rate/pitch to the editor instead of writing media directly. */

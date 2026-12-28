@@ -1,6 +1,7 @@
 /** 曲库浏览状态（视图/搜索/筛选/排序/布局）与可见集合推导：过滤掉无可用音频的难度后再排序。 */
 import { useMemo, useState } from "react";
 import type { SongSet } from "../contracts/model";
+import { setKey } from "../setIdentity";
 import { buildSongIndex, querySongs, sortSongs, type SongSortKey } from "../../main/library";
 
 export type View = "songs" | "albums" | "artists" | "queue" | "packs" | "diffs" | "recent" | "liked" | "playlist";
@@ -30,8 +31,8 @@ export function useLibraryFilters(index: SongIndex, favs: ReadonlySet<string>, r
     // 最近编辑 = 在这个 App 的编辑器里保存过的谱面（按保存时间倒序），不是文件修改时间。
     if (view === "recent") {
       return playable
-        .filter((song) => Object.prototype.hasOwnProperty.call(recentEdits, song.folder))
-        .sort((a, b) => recentEdits[b.folder] - recentEdits[a.folder]);
+        .filter((song) => Object.prototype.hasOwnProperty.call(recentEdits, setKey(song)))
+        .sort((a, b) => recentEdits[setKey(b)] - recentEdits[setKey(a)]);
     }
     if (view === "artists") return sortSongs(playable, sortKey === "default" ? "artist" : sortKey, index);
     return sortKey === "default" ? playable : sortSongs(playable, sortKey, index);

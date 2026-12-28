@@ -29,7 +29,7 @@ export type NoteToolsPanelProps = ToolPanelProps & {
 };
 
 const inputClass =
-  "h-7 w-full rounded-md bg-black/20 px-1.5 text-center text-xs tabular-nums text-slate-100 ring-1 ring-inset ring-white/[0.08] outline-none";
+  "h-7 w-full rounded-md ce-tool-field px-1.5 text-center text-xs tabular-nums text-slate-100 ring-1 ring-inset ring-white/[0.08] outline-none";
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (

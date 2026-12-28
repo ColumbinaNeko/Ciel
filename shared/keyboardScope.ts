@@ -5,9 +5,9 @@ export function controlOwnsKey(event: KeyboardEvent): boolean {
   if (!(target instanceof Element)) return false;
   const slider = target.closest('[role="slider"]');
   if (slider && /^(Arrow|Page|Home|End)/.test(event.key)) {
-    // 时间轴只使用左右/翻页/首尾；上下仍是编辑器的音量快捷键。
+    // 时间轴保留方向键、翻页和首尾导航。
     if (slider.matches("canvas[data-editor-keys]")) {
-      return /^(ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/.test(event.key);
+      return /^(ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown)$/.test(event.key);
     }
     return true;
   }

@@ -6,7 +6,7 @@
  */
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { SongSet } from "./contracts/model";
+import type { SetSource, SongSet } from "./contracts/model";
 import { translateApp, type AppMessageKey } from "./i18n";
 import { getAppLanguage } from "../shared/language";
 import { readLocalChartText, writeLocalChartText } from "./projectRepository";
@@ -138,32 +138,33 @@ export async function storeLocalChart(folder: string, file: string, text: string
 }
 
 /** 桌面编辑器保存：把多个难度的 .osu 文本写回当前曲库根下对应曲目文件夹的原文件（不是 Ciel 内部项目副本）。 */
-export type LibraryChartWrite = { folder: string; file: string; text: string };
-export async function writeLibraryCharts(files: readonly LibraryChartWrite[]): Promise<void> {
-  if (!isDesktop()) throw new Error(tr("cap.noText"));
-  try {
-    await invoke("ciel_write_library_charts", { files });
-  } catch (e) {
-    throw asError(e);
-  }
-}
-
-/** 桌面编辑器保存：把替换后的背景/音频/视频资源写回源曲目文件夹。 */
+/** exclusive=true 表示这是新建文件（如新 Rate）：目标已存在时后端拒绝覆盖，整批不落盘。 */
+export type LibraryChartWrite = { folder: string; file: string; text: string; exclusive?: boolean };
 export type LibraryAssetWrite = { folder: string; name: string; dataUrl: string };
-export async function writeLibraryAssets(files: readonly LibraryAssetWrite[]): Promise<void> {
-  if (!files.length) return;
+export type LibraryBaseline = { root: string; folder: string; versions: Record<string, string> };
+
+export async function captureLibraryBaseline(folder: string): Promise<LibraryBaseline> {
+  return invoke<LibraryBaseline>("ciel_library_baseline", { folder });
+}
+
+export async function saveLibraryProject(base: LibraryBaseline, charts: readonly LibraryChartWrite[], assets: readonly LibraryAssetWrite[]): Promise<void> {
   if (!isDesktop()) throw new Error(tr("cap.noText"));
   try {
-    await invoke("ciel_write_library_assets", { files });
+    await invoke("ciel_save_library_project", { base, charts, assets });
   } catch (e) {
     throw asError(e);
   }
 }
 
-/** 读取单个难度的 .osu 文本。桌面端 invoke 不支持 AbortSignal，signal 只作用于 Web fetch；调用方仍用 alive 标志丢弃过期结果。 */
-export async function loadChart(folder: string, file: string, signal?: AbortSignal): Promise<string> {
+/** 只读本地项目里的 .osu 文本；没有时抛错（本地项目不能悄悄回退去读同名曲库原谱）。 */
+export async function loadLocalChart(folder: string, file: string): Promise<string> {
   const local = readLocalChartText(folder, file);
-  if (local !== null) return local;
+  if (local === null) throw new Error(tr("cap.noText"));
+  return local;
+}
+
+/** 只读当前曲库根里的 .osu 文本（按打开的来源固定读取，不再本地优先）。桌面端 invoke 不支持 AbortSignal，signal 只作用于 Web fetch；调用方仍用 alive 标志丢弃过期结果。 */
+export async function loadLibraryChart(folder: string, file: string, signal?: AbortSignal): Promise<string> {
   if (isDesktop()) {
     let body: { text?: unknown } | null;
     try {
@@ -179,6 +180,18 @@ export async function loadChart(folder: string, file: string, signal?: AbortSign
   if (!res.ok) throw new Error(typeof body?.error === "string" ? body.error : "HTTP " + res.status);
   if (typeof body?.text !== "string") throw new Error(tr("cap.noText"));
   return body.text;
+}
+
+/** 按谱面集来源选择读取通道：library 只读曲库根；local（及来源不明确）只读本地存储。 */
+export function loadChartFor(source: SetSource | undefined, folder: string, file: string, signal?: AbortSignal): Promise<string> {
+  return source?.kind === "library" ? loadLibraryChart(folder, file, signal) : loadLocalChart(folder, file);
+}
+
+/** 旧式「本地优先、再曲库」读取（兼容仍在用的非身份调用方）。新代码按来源使用 loadChartFor。 */
+export async function loadChart(folder: string, file: string, signal?: AbortSignal): Promise<string> {
+  const local = readLocalChartText(folder, file);
+  if (local !== null) return local;
+  return loadLibraryChart(folder, file, signal);
 }
 
 /** 本地绝对路径（Windows 盘符路径或 UNC 路径）。 */

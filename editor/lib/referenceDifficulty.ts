@@ -10,11 +10,12 @@ export function referenceCandidates(input: {
   activeAudio: string;
   setAudio: string | null | undefined;
   ratings: Record<string, number>;
-  folder: string;
+  /** 集合身份作用域（setKey：`library::<id>::<folder>` 或 `local::<folder>`）；星级缓存也按它分区。 */
+  scope: string;
 }): SongDiff[] {
-  const { diffs, activeFile, activeKeys, activeAudio, setAudio, ratings, folder } = input;
+  const { diffs, activeFile, activeKeys, activeAudio, setAudio, ratings, scope } = input;
   if (!activeFile || !activeAudio || activeKeys > REFERENCE_MAX_KEYS) return [];
   return diffs
     .filter((d) => d.file !== activeFile && d.keys <= REFERENCE_MAX_KEYS && ((d.audio || setAudio || "").trim()) === activeAudio)
-    .sort((a, b) => (ratings[folder + "::" + a.file] ?? 0) - (ratings[folder + "::" + b.file] ?? 0));
+    .sort((a, b) => (ratings[scope + "::" + a.file] ?? 0) - (ratings[scope + "::" + b.file] ?? 0));
 }

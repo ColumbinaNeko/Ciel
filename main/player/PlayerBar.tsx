@@ -58,6 +58,7 @@ export function PlayerBar({ set, diff, onPrev, onNext, onEnterEditor }: {
   const lastTrackRef = useRef<string | null>(media.getSnapshot().track?.id ?? null);
   const fadeRafRef = useRef(0);
   const fadingOutRef = useRef(false);
+  const fadeOutTrackRef = useRef<string | null>(null);
   const startFade = (to: number, ms: number, done?: () => void) => {
     cancelAnimationFrame(fadeRafRef.current);
     const from = fadeRef.current; const start = performance.now();
@@ -75,7 +76,14 @@ export function PlayerBar({ set, diff, onPrev, onNext, onEnterEditor }: {
     if (s.playing) {
       if (fadingOutRef.current) { fadingOutRef.current = false; startFade(1, 140); return; }
       fadingOutRef.current = true;
-      startFade(0, 200, () => { fadingOutRef.current = false; media.toggle(); });
+      fadeOutTrackRef.current = s.track?.id ?? null;
+      startFade(0, 200, () => {
+        if (!fadingOutRef.current) return; // 期间已取消（重新点击/外部暂停/切歌）
+        fadingOutRef.current = false;
+        const now = media.getSnapshot();
+        // 只在仍是同一曲目且仍在播放时明确暂停；淡出期间切歌/空间键换歌不会误停新歌。
+        if (now.playing && (now.track?.id ?? null) === fadeOutTrackRef.current) media.pause();
+      });
     } else {
       fadingOutRef.current = false;
       fadeRef.current = 0; media.setFadeLevel(0);
@@ -86,8 +94,11 @@ export function PlayerBar({ set, diff, onPrev, onNext, onEnterEditor }: {
     const id = snap.track?.id ?? null;
     const changed = lastTrackRef.current !== id;
     lastTrackRef.current = id;
+    if (changed && fadingOutRef.current) {
+      cancelAnimationFrame(fadeRafRef.current);
+      fadingOutRef.current = false;
+    }
     if (snap.playing && snap.track) {
-      if (fadingOutRef.current) return;
       if (changed || (fadeRef.current < 0.999 && !changed && media.getSnapshot().playing)) {
         // 只有切歌或从暂停重新开始才淡入；继承自编辑器的播放不重来。
         if (changed) { fadeRef.current = 0; media.setFadeLevel(0); }
@@ -95,12 +106,21 @@ export function PlayerBar({ set, diff, onPrev, onNext, onEnterEditor }: {
       }
     } else if (!snap.playing) {
       cancelAnimationFrame(fadeRafRef.current);
-      if (!fadingOutRef.current) { fadeRef.current = 0; media.setFadeLevel(0); }
+      fadingOutRef.current = false;
+      fadeRef.current = 0; media.setFadeLevel(0);
     }
   }, [snap.playing, snap.track?.id]);
   useEffect(() => () => { cancelAnimationFrame(fadeRafRef.current); media.setFadeLevel(1); }, []);
   // 主界面的倍速是临时的：离开主界面（播放器卸载）就还原为 1x，不写设置。
-  useEffect(() => () => { media.setPlaybackRate(1); }, []);
+  // 曲库滑条只支持 0.5–2；从编辑器带回的 0.25× 等 PP 速度不进曲库显示，统一回到 1x 后由滑条重新选择。
+  useEffect(() => {
+    const raw = media.getSnapshot().playbackRate;
+    if (typeof raw === "number" && (raw < 0.5 || raw > 2)) {
+      setRateState(1);
+      media.setPlaybackRate(1);
+    }
+    return () => { media.setPlaybackRate(1); };
+  }, []);
   const MODE_ORDER: PlayMode[] = ["sequential", "repeatAll", "repeatOne"];
   const modeKey = (m: PlayMode) => (m === "sequential" ? "player.modeSequential" : m === "repeatAll" ? "player.modeRepeatAll" : "player.modeRepeatOne") as Parameters<typeof translateApp>[1];
   const cycleMode = () => { const next = MODE_ORDER[(MODE_ORDER.indexOf(mode) + 1) % MODE_ORDER.length]; setModeState(next); media.setPlayMode(next); };

@@ -42,7 +42,7 @@ export function BookmarkPanel({ bookmarks, labels, currentTime, onChange }: {
                   value={labels[key] ?? ""}
                   placeholder={t("bookmark.namePlaceholder")}
                   onChange={(e) => onChange(bookmarks, { ...labels, [key]: e.target.value })}
-                  className="min-w-0 flex-1 rounded-md border border-white/[0.08] bg-black/20 px-2 py-1 text-xs text-slate-100 outline-none focus:border-white/25"
+                  className="min-w-0 flex-1 rounded-md border border-white/[0.08] ce-tool-field px-2 py-1 text-xs text-slate-100 outline-none focus:border-white/25"
                 />
                 <button type="button" onClick={() => { const next = { ...labels }; delete next[key]; onChange(bookmarks.filter((b) => b !== ms), next); }} className="shrink-0 text-[11px] text-rose-300 hover:text-rose-200">{t("bookmark.delete")}</button>
               </div>
@@ -61,6 +61,8 @@ export type VersionControlPanelProps = {
   /** 取当前编辑状态：项目级快照（全部难度）或旧式单难度文本；null 表示当前没有可保存的谱面。 */
   onCreate?: () => VersionDraft | null | Promise<VersionDraft | null>;
   onRestore: (stamp: string) => Promise<void>;
+  /** 自动快照写入后由编辑器递增，打开着的面板据此刷新列表。 */
+  refreshTick?: number;
 };
 
 function formatSavedAt(ms: number): string {
@@ -71,7 +73,7 @@ function formatSavedAt(ms: number): string {
   }
 }
 
-export function VersionControlPanel({ storageKey, onCreate, onRestore }: VersionControlPanelProps) {
+export function VersionControlPanel({ storageKey, onCreate, onRestore, refreshTick = 0 }: VersionControlPanelProps) {
   const [entries, setEntries] = useState<VersionSnapshot[] | null>(null);
   const [message, setMessage] = useState("");
   const [creating, setCreating] = useState(false);
@@ -79,6 +81,7 @@ export function VersionControlPanel({ storageKey, onCreate, onRestore }: Version
     try { setEntries(listVersions(storageKey)); } catch { setEntries([]); }
   };
   useEffect(() => { setMessage(""); refresh(); }, [storageKey]);
+  useEffect(() => { refresh(); }, [refreshTick]);
   const create = async () => {
     if (!onCreate || creating) return;
     setCreating(true);
@@ -106,7 +109,9 @@ export function VersionControlPanel({ storageKey, onCreate, onRestore }: Version
     }
   };
   const remove = (stamp: string) => {
-    setEntries(removeVersion(storageKey, stamp));
+    const next = removeVersion(storageKey, stamp);
+    if (next === null) { setMessage(t("versions.deleteFailed")); return; }
+    setEntries(next);
     setMessage(t("versions.deleted"));
   };
   return (

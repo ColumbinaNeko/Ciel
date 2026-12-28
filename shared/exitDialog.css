@@ -22,7 +22,7 @@ dialog.ciel-exit {
 .ciel-exit-actions .discard { background: #e8798615; color: #f2a3ab; }
 .ciel-exit-actions .confirm { background: #a6b9fa; color: #121727; font-weight: 600; }
 .ciel-exit-actions button:enabled:hover { filter: brightness(1.15); }
-.ciel-exit-actions button:focus-visible { outline: 2px solid #acbffd; outline-offset: 2px; }
+dialog.ciel-exit .ciel-exit-actions button:focus { outline: 2px solid #acbffd; outline-offset: 2px; }
 .ciel-exit-actions button:disabled { opacity: .6; cursor: wait; }
 @keyframes ciel-dialog { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
 @keyframes ciel-dim { from { opacity: 0; } to { opacity: 1; } }

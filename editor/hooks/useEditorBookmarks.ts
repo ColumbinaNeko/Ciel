@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SongDiff, SongSet } from "../../app/contracts/model";
 import { bookmarkKey } from "../lib/bookmarks";
+import { setKey } from "../../app/setIdentity";
 
 export type BookmarkIO = {
   prefix: string;
@@ -23,8 +24,11 @@ export function useEditorBookmarks(
   currentDiff: SongDiff | null,
   fallbackLabel: (n: number) => string,
   io: BookmarkIO,
+  legacyAllowed = true,
 ): EditorBookmarks {
-  const bookmarkStoreKey = suite && currentDiff ? io.prefix + suite.folder + "::" + currentDiff.file : null;
+  // 书签按集合身份（来源+曲库指纹+folder）分键；旧裸 folder 键仅在无同名歧义时只读兼容。
+  const bookmarkStoreKey = suite && currentDiff ? io.prefix + setKey(suite) + "::" + currentDiff.file : null;
+  const legacyKey = legacyAllowed && suite && currentDiff ? io.prefix + suite.folder + "::" + currentDiff.file : null;
   const [bookmarks, setBookmarks] = useState<number[]>([]);
   const [bookmarkLabels, setBookmarkLabels] = useState<Record<string, string>>({});
   const bookmarkRef = useRef({ list: bookmarks, labels: bookmarkLabels });
@@ -32,14 +36,15 @@ export function useEditorBookmarks(
   useEffect(() => {
     if (bookmarkStoreKey === null) { setBookmarks([]); setBookmarkLabels({}); return; }
     try {
-      const raw = io.read(bookmarkStoreKey);
+      let raw = io.read(bookmarkStoreKey);
+      if (raw === null && legacyKey) raw = io.read(legacyKey);
       const parsed = raw ? JSON.parse(raw) as { list?: unknown; labels?: unknown } : null;
       const list = Array.isArray(parsed?.list) ? parsed.list.filter((v): v is number => typeof v === "number" && Number.isFinite(v)) : [];
       const labels: Record<string, string> = {};
       if (parsed?.labels && typeof parsed.labels === "object") for (const [k, v] of Object.entries(parsed.labels as Record<string, unknown>)) if (typeof v === "string") labels[k] = v;
       setBookmarks(list); setBookmarkLabels(labels);
     } catch { setBookmarks([]); setBookmarkLabels({}); }
-  }, [bookmarkStoreKey]);
+  }, [bookmarkStoreKey, legacyKey]);
   const commitBookmarks = (list: number[], labels: Record<string, string>) => {
     setBookmarks(list); setBookmarkLabels(labels);
     if (bookmarkStoreKey !== null) io.write(bookmarkStoreKey, { list, labels });

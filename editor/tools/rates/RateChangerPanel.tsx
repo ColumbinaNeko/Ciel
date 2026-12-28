@@ -6,21 +6,25 @@ import type { KeyboardEvent } from "react";
 import { Slider, Toggle, Button } from "../../components/ui/Controls";
 import { useT } from "../../state/index";
 import type { RatePreview } from "../base";
+import { rateDifficultyName } from "../../osuEdit";
 
 const fieldClass =
-  "min-w-0 h-7 rounded-md bg-black/20 px-1.5 text-center text-sm tabular-nums text-slate-100 ring-1 ring-inset outline-none transition ring-white/[0.08]";
+  "min-w-0 h-7 rounded-md ce-tool-field px-1.5 text-center text-sm tabular-nums text-slate-100 ring-1 ring-inset outline-none transition ring-white/[0.08]";
 const MIN_RATE = 0.5;
 const MAX_RATE = 2;
 const RATE_STEP = 0.05;
 
-const clampRate = (value: number): number =>
-  Math.min(MAX_RATE, Math.max(MIN_RATE, Math.round(value / RATE_STEP) * RATE_STEP));
+/** 仅滑条分档吸附到 0.05；手动输入倍率/目标 BPM 用精确倍率（只做 0.5–2 范围钳制）。 */
+const clampRange = (value: number): number => Math.min(MAX_RATE, Math.max(MIN_RATE, value));
 const formatRate = (value: number): string => value.toFixed(2);
 
 export type RateChangerPanelProps = {
   open: boolean;
   difficultyName: string;
   bpm: number | null;
+  /** 当前难度的累计倍率（在 1.20x 上再乘 1.25x 时预览名应为 1.50x）。 */
+  rateScale?: number;
+  existingNames?: readonly string[];
   /** 创建一份仅存在内存中的变速难度；返回给面板显示的结果提示。 */
   onCreate?: (rate: number) => string | null;
   /** 试听只通过编辑器接管播放，不直接写 media；关闭/卸载时传 null 归还底部速度控件。 */
@@ -29,7 +33,7 @@ export type RateChangerPanelProps = {
   audioRateSupported?: boolean;
 };
 
-export function RateChangerPanel({ open, difficultyName, bpm, onCreate, onPreviewChange, audioRateSupported = false }: RateChangerPanelProps) {
+export function RateChangerPanel({ open, difficultyName, bpm, rateScale = 1, existingNames, onCreate, onPreviewChange, audioRateSupported = false }: RateChangerPanelProps) {
   const t = useT();
   const [keepPitch, setKeepPitch] = useState(true);
   const [rate, setRate] = useState(1);
@@ -52,10 +56,14 @@ export function RateChangerPanel({ open, difficultyName, bpm, onCreate, onPrevie
   if (!open) return null;
   const baseBpm = bpm && bpm > 0 ? Math.round(bpm * 100) / 100 : 0;
   const targetBpm = baseBpm > 0 ? Math.round(baseBpm * rate * 100) / 100 : 0;
-  const namePreview = (difficultyName.trim() || t("status.unnamed")) + " " + formatRate(rate) + "x";
+  const scale = Number.isFinite(rateScale) && rateScale > 0 ? rateScale : 1;
+  const effectiveRate = Math.round(rate * scale * 1e6) / 1e6;
+  // 预览名与实际创建共用 rateDifficultyName（输入倍率 × 当前累计倍率），不再只显示单次倍率。
+  const namePreview = rateDifficultyName(difficultyName, effectiveRate, existingNames);
+  const outsideLimit = effectiveRate < MIN_RATE || effectiveRate > MAX_RATE;
   const neutral = Math.abs(rate - 1) < 1e-9;
-  const pick = (next: number): void => {
-    const clamped = clampRate(next);
+  const applyRate = (next: number, snap: boolean): void => {
+    const clamped = clampRange(snap ? Math.round(next / RATE_STEP) * RATE_STEP : next);
     setRate(clamped);
     setRateText(formatRate(clamped));
     setBpmText(baseBpm > 0 ? String(Math.round(baseBpm * clamped * 100) / 100) : "");
@@ -66,19 +74,20 @@ export function RateChangerPanel({ open, difficultyName, bpm, onCreate, onPrevie
     setFeedback(null);
     const value = Number(raw);
     if (raw.trim() !== "" && Number.isFinite(value) && value >= MIN_RATE && value <= MAX_RATE) {
-      setRate(Math.round(value * 100) / 100);
+      setRate(clampRange(value));
       setBpmText(baseBpm > 0 ? String(Math.round(baseBpm * value * 100) / 100) : "");
     }
   };
   const applyBpm = (): void => {
     const value = Number(bpmText);
     if (!(baseBpm > 0) || bpmText.trim() === "" || !Number.isFinite(value) || value <= 0) { setBpmText(targetBpm > 0 ? String(targetBpm) : ""); return; }
-    pick(value / baseBpm);
+    // 输入目标 BPM 按精确倍率换算（如 250/244），不吸附到 0.05。
+    applyRate(value / baseBpm, false);
   };
   const normalizeInput = (): void => {
     const value = Number(rateText);
-    if (rateText.trim() !== "" && Number.isFinite(value)) pick(clampRate(value));
-    else { setRate(1); setRateText("1.00"); }
+    if (rateText.trim() !== "" && Number.isFinite(value)) applyRate(clampRange(value), false);
+    else { setRate(1); setRateText("1.00"); setBpmText(baseBpm > 0 ? String(baseBpm) : ""); }
   };
   const onInputKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
     if (event.key === "Enter") { event.preventDefault(); normalizeInput(); }
@@ -96,7 +105,7 @@ export function RateChangerPanel({ open, difficultyName, bpm, onCreate, onPrevie
           max={MAX_RATE}
           step={RATE_STEP}
           value={rate}
-          onChange={pick}
+          onChange={(next) => applyRate(next, true)}
           aria-label={t("rate.rate")}
           aria-valuetext={formatRate(rate) + "x"}
         />
@@ -151,15 +160,17 @@ export function RateChangerPanel({ open, difficultyName, bpm, onCreate, onPrevie
         <Button
           variant="accent"
           size="sm"
-          disabled={!onCreate || neutral}
+          disabled={!onCreate || neutral || outsideLimit}
           onClick={() => setFeedback(onCreate ? onCreate(rate) : null)}
-          title={!onCreate ? t("rate.createUnavailable") : neutral ? t("rate.neutralDisabled") : t("rate.createTitle")}
+          title={outsideLimit ? t("shell.rateLimit") : !onCreate ? t("rate.createUnavailable") : neutral ? t("rate.neutralDisabled") : t("rate.createTitle")}
           className="mt-2.5 w-full disabled:bg-white/[0.06] disabled:text-slate-400"
         >
           {t("rate.create")}
         </Button>
 
-        {feedback && <p role="status" className="mt-1.5 break-words text-center text-[10.5px] leading-relaxed text-emerald-300">{feedback}</p>}
+        {outsideLimit && <p role="status" className="mt-1.5 text-center text-xs text-amber-300">{t("shell.rateLimit")}</p>}
+        {!outsideLimit && feedback && <p role="status" className="mt-1.5 break-words text-center text-[10.5px] leading-relaxed text-emerald-300">{feedback}</p>}
+        <p className="mt-2 px-0.5 text-[10.5px] leading-relaxed text-slate-500">{t("rate.audioWarning")}</p>
       </div>
     </div>
   );

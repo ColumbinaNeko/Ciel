@@ -8,12 +8,14 @@ const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
 const dir = mkdtempSync(join(tmpdir(), "ciel-audit-check-"));
 const root = new URL("../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-esbuild.buildSync({ entryPoints: [root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
+esbuild.buildSync({ entryPoints: [root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
+const railLabels = await import(pathToFileURL(join(dir, "difficultyRail.js")).href);
 const oe = await import(pathToFileURL(join(dir, "osuEdit.js")).href);
 const os = await import(pathToFileURL(join(dir, "osu.js")).href);
 const bk = await import(pathToFileURL(join(dir, "backup.js")).href);
 const im = await import(pathToFileURL(join(dir, "import.js")).href);
 const sv = await import(pathToFileURL(join(dir, "saveEditedSet.js")).href);
+const identity = await import(pathToFileURL(join(dir, "setIdentity.js")).href);
 const cv = await import(pathToFileURL(join(dir, "convert.js")).href);
 const libSettings = await import(pathToFileURL(join(dir, "settingsSchema.js")).href);
 const libKeys = await import(pathToFileURL(join(dir, "libraryKeybinds.js")).href);
@@ -44,8 +46,11 @@ const refMerged = refSnap.mergeReferenceSnapshot(refBase, { name: "Hard (edited)
 ok(refMerged.file === "B.osu" && refMerged.name === "Hard (edited)" && refMerged.keys === 7 && refMerged.notes[0].id === "n2" && refMerged.timing[0].bpm === 190 && refMerged.preview === -1 && refBase.notes.length === 1 && refBase.keys === 4, "reference snapshot overlays unsaved note/timing/preview/meta/key edits without mutating the disk base");
 ok(refSnap.mergeReferenceSnapshot(refBase, { preview: 0, keys: 0, name: "  " }).preview === 0 && refSnap.mergeReferenceSnapshot(refBase, { preview: 0, keys: 0, name: "  " }).keys === 4 && refSnap.mergeReferenceSnapshot(refBase, { preview: 0, keys: 0, name: "  " }).name === "Hard", "reference snapshot keeps explicit preview 0 and ignores invalid key/name overlays");
 ok(refSnap.canSwapReference({ referenceActive: true, currentReady: true, activeCreated: false, currentRate: 1, referenceRate: 1 }) && !refSnap.canSwapReference({ referenceActive: false, currentReady: true, activeCreated: false, currentRate: 1, referenceRate: 1 }) && !refSnap.canSwapReference({ referenceActive: true, currentReady: false, activeCreated: false, currentRate: 1, referenceRate: 1 }) && !refSnap.canSwapReference({ referenceActive: true, currentReady: true, activeCreated: true, currentRate: 1, referenceRate: 1 }) && !refSnap.canSwapReference({ referenceActive: true, currentReady: true, activeCreated: false, currentRate: 1.5, referenceRate: 1 }), "swap requires loaded active reference, ready current document, original difficulties and equal rate");
-const refCands = refDiffLib.referenceCandidates({ diffs: [{ file: "a.osu", name: "A", keys: 4, od: 8, hp: 8, audio: "same.ogg" }, { file: "b.osu", name: "B", keys: 7, od: 8, hp: 8, audio: "same.ogg" }, { file: "c.osu", name: "C", keys: 8, od: 8, hp: 8, audio: "same.ogg" }, { file: "d.osu", name: "D", keys: 4, od: 8, hp: 8, audio: "other.ogg" }, { file: "e.osu", name: "E", keys: 4, od: 8, hp: 8, audio: "same.ogg" }], activeFile: "a.osu", activeKeys: 4, activeAudio: "same.ogg", setAudio: "same.ogg", ratings: { "F::b.osu": 5, "F::e.osu": 2 }, folder: "F" });
+const refDiffs = [{ file: "a.osu", name: "A", keys: 4, od: 8, hp: 8, audio: "same.ogg" }, { file: "b.osu", name: "B", keys: 7, od: 8, hp: 8, audio: "same.ogg" }, { file: "c.osu", name: "C", keys: 8, od: 8, hp: 8, audio: "same.ogg" }, { file: "d.osu", name: "D", keys: 4, od: 8, hp: 8, audio: "other.ogg" }, { file: "e.osu", name: "E", keys: 4, od: 8, hp: 8, audio: "same.ogg" }];
+const refCands = refDiffLib.referenceCandidates({ diffs: refDiffs, activeFile: "a.osu", activeKeys: 4, activeAudio: "same.ogg", setAudio: "same.ogg", ratings: { "local::F::b.osu": 5, "local::F::e.osu": 2 }, scope: "local::F" });
 ok(refCands.map((d) => d.file).join(",") === "e.osu,b.osu", "reference candidates stay same-audio and ≤7K, excluding the active difficulty");
+const refCandsLib = refDiffLib.referenceCandidates({ diffs: refDiffs, activeFile: "a.osu", activeKeys: 4, activeAudio: "same.ogg", setAudio: "same.ogg", ratings: { "local::F::b.osu": 9, "library::lib-a::F::b.osu": 5, "library::lib-a::F::e.osu": 1 }, scope: "library::lib-a::F" });
+ok(refCandsLib.map((d) => d.file).join(",") === "e.osu,b.osu", "reference sorting uses set-scoped ratings, so a same-folder local rating cannot reorder a library set");
 const refUiSource = ["editor/EditorShell.tsx", "editor/hooks/useReferenceMode.ts", "editor/features/ManiaEditor.tsx", "editor/features/useEditorKeys.ts"].map((p) => readFileSync(root + p, "utf8")).join("\n");
 ok(!refUiSource.includes("pointer-events-none h-full w-full opacity-85") && refUiSource.includes("referenceSelectOnly") && refUiSource.includes("resolveReferenceSnapshot") && refUiSource.includes("cachedStore?.getState().notes") && refUiSource.includes("setReferenceId(outgoingFile, outgoing)") && refUiSource.includes("canSwapReferenceNow"), "reference pane is selectable/copyable, swaps in-memory snapshots, and overlays unsaved cached edits");
 ok(refUiSource.includes("quickActions.filter((action) => action.readOnlySafe)") && refUiSource.includes("if (letter === \"a\")") && refUiSource.includes("if (propsRef.current.readOnly) return false") && refUiSource.includes("canvas[data-editor-surface]") && refUiSource.includes("if (hit && props.readOnly)"), "reference read-only keyboard/mouse path allows select/copy only and isolates both surfaces");
@@ -67,9 +72,9 @@ ok(!rateUiSource.includes("media.setPlaybackRate(open ? rate : 1)") && !rateUiSo
 const editorKeysMod = await import(pathToFileURL(join(dir, "editorKeybinds.js")).href);
 ok(editorKeysMod.DEFAULT_EDITOR_KEYBINDS.playPause === "Space" && editorKeysMod.matchesBind("Space", "Space") && editorKeysMod.matchesBind("Unidentified", "Space", " ") && editorKeysMod.matchesBind("Unidentified", "Space", "Spacebar") && !editorKeysMod.matchesBind("KeyP", "Space", "p"), "Space binds by code and falls back to legacy key names");
 const hotkeysUiSource = ["editor/hooks/useEditorHotkeys.ts", "editor/hooks/useDialog.ts"].map((p) => readFileSync(root + p, "utf8")).join("\n");
-ok(hotkeysUiSource.includes("shortcutOverlayIsOpen") && hotkeysUiSource.includes("isTextEntryTarget") && hotkeysUiSource.includes("controlOwnsKey") && hotkeysUiSource.includes('if (is("playPause"))') && hotkeysUiSource.includes("blocksSpace") && hotkeysUiSource.includes("if (textEntry) return;") && hotkeysUiSource.includes("nonTextInput && /^(Arrow|Page|Home|End)/.test(event.key)") && hotkeysUiSource.includes("if (!event.repeat) d.togglePlayback();") && !hotkeysUiSource.includes("const onButton") && !hotkeysUiSource.includes("composing(event)") && hotkeysUiSource.includes('[role="menu"], [role="listbox"][style*="position: fixed"]'), "editor play/pause ignores focus source and button/slider ownership, yields only to real text entry/overlays, and does not drop IME-state events on non-text surfaces");
+ok(hotkeysUiSource.includes("shortcutOverlayIsOpen") && hotkeysUiSource.includes("isTextEntryTarget") && hotkeysUiSource.includes("controlOwnsKey") && hotkeysUiSource.includes('if (is("playPause"))') && hotkeysUiSource.includes("blocksSpace") && hotkeysUiSource.includes("if (textEntry) return;") && hotkeysUiSource.includes("nonTextInput && /^(Arrow|Page|Home|End)/.test(event.key)") && hotkeysUiSource.includes("if (!event.repeat) d.togglePlayback();") && !hotkeysUiSource.includes("const onButton") && !hotkeysUiSource.slice(hotkeysUiSource.indexOf("const onKeyDown =")).includes("composing(event)") && hotkeysUiSource.includes('[role="menu"], [role="listbox"][style*="position: fixed"]'), "editor play/pause ignores focus source and button/slider ownership, yields only to real text entry/overlays, and does not drop IME-state events on non-text surfaces");
 const keyboardScopeSrc = ["shared/keyboardScope.ts", "editor/features/useEditorKeys.ts", "app/App.tsx"].map((p) => readFileSync(root + p, "utf8")).join("\n");
-ok(!keyboardScopeSrc.includes("pointerButton") && !keyboardScopeSrc.includes("installFocusTracking") && keyboardScopeSrc.includes('if (event.key !== "Enter") return false') && keyboardScopeSrc.includes("textEntry && composing(event)") && !keyboardScopeSrc.includes('if (event.defaultPrevented || composing(event) || controlOwnsKey(event)') && keyboardScopeSrc.includes("ArrowLeft|ArrowRight|Home|End|PageUp|PageDown") && keyboardScopeSrc.includes('action !== "playPause" && action !== "confirm" && controlOwnsKey(event)'), "focus tracking/pointer origin no longer decides Space; only Enter/slider navigation stay native, timeline only owns horizontal keys, and IME composition only gates text targets");
+ok(!keyboardScopeSrc.includes("pointerButton") && !keyboardScopeSrc.includes("installFocusTracking") && keyboardScopeSrc.includes('if (event.key !== "Enter") return false') && keyboardScopeSrc.includes("textEntry && composing(event)") && !keyboardScopeSrc.includes('if (event.defaultPrevented || composing(event) || controlOwnsKey(event)') && keyboardScopeSrc.includes("ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Home|End|PageUp|PageDown") && keyboardScopeSrc.includes('action !== "playPause" && action !== "confirm" && controlOwnsKey(event)'), "focus tracking/pointer origin no longer decides Space; only Enter/slider navigation stay native, timeline accepts all four arrows, and IME composition only gates text targets");
 const scopeHotkeysSrc = readFileSync(root + "editor/hooks/useEditorHotkeys.ts", "utf8");
 ok(scopeHotkeysSrc.indexOf('if (is("playPause"))') > 0 && scopeHotkeysSrc.indexOf('if (is("playPause"))') < scopeHotkeysSrc.indexOf("if (controlOwnsKey(event)) return;") && scopeHotkeysSrc.includes("if (chord || event.altKey || blocksSpace) return;") && scopeHotkeysSrc.indexOf('&& key === "s")') < scopeHotkeysSrc.indexOf("if (textEntry) return;") && scopeHotkeysSrc.includes("!isNumericOrReadOnlyField(target)"), "playPause wins over focused controls and Shift does not block it, Ctrl/Alt+Space stays native, Ctrl+S/G still works in text fields, numeric fields keep Space as pause");
 const scopeUiSrc = ["editor/features/BottomTimeline.tsx", "editor/features/ManiaEditor.tsx", "editor/features/useEditorKeys.ts", "editor/SkillsetGraph.tsx"].map((p) => readFileSync(root + p, "utf8")).join("\n");
@@ -153,7 +158,7 @@ const ioOk = { loadChart: async (_f, file) => "orig-" + file, storeLocalChart: a
 saved = []; let r1 = await sv.saveEditedSet(mkInput({}), ioOk);
 ok(r1.ok && r1.activeFile === "b.osu" && saved[0].file === "b.osu" && saved[0].text === "B-new-text" && saved.some((w) => w.file === "a.osu" && w.text === "orig-a.osu") && r1.set.diffs.length === 2, "save plan writes active first, keeps sibling, includes both diffs");
 saved = []; let r2 = await sv.saveEditedSet(mkInput({ currentDiff: mkDiff("ciel-memory-new", "Rate"), diffName: "Rate", text: "RATE-TEXT" }), ioOk);
-ok(r2.ok && r2.activeFile === "ciel-memory-new" && saved.some((w) => w.file === "ciel-memory-new" && w.text === "RATE-TEXT") && r2.set.diffs.some((d) => d.file === "ciel-memory-new"), "new Rate difficulty absent from suite is still saved explicitly");
+ok(r2.ok && /^ciel-rate-[0-9a-z]+-\d+\.osu$/.test(r2.activeFile) && !r2.activeFile.startsWith("ciel-memory-") && saved.some((w) => w.file === r2.activeFile && w.text === "RATE-TEXT") && r2.set.diffs.some((d) => d.file === r2.activeFile), "new Rate memory id is mapped to a legal .osu target name and saved explicitly");
 saved = []; let r3 = await sv.saveEditedSet(mkInput({}), { loadChart: async (_f, file) => { if (file === "a.osu") throw new Error("read fail"); return "x"; }, storeLocalChart: async () => { saved.push(1); } });
 ok(!r3.ok && r3.failedFiles.includes("a.osu") && saved.length === 0, "sibling read failure aborts save plan without writing anything");
 saved = []; let r4 = await sv.saveEditedSet(mkInput({}), { loadChart: async (_f, file) => "orig-" + file, storeLocalChart: async (_fo, file) => { if (file === "a.osu") throw new Error("quota"); saved.push(file); } });
@@ -202,10 +207,11 @@ ok(localProjectsText.includes('from "../../app/projectRepository"') && !localPro
 ok(!projectActionsText.includes("setLocalSets((prev)") && projectActionsText.includes("localSetsRef.current"), "local project autosave writes outside React updaters");
 const appSaveText = readFileSync(root + "app/App.tsx", "utf8");
 const shellSaveText = readFileSync(root + "editor/EditorShell.tsx", "utf8");
-ok(appSaveText.includes("await commitLocalProjects(next, writes)") && !appSaveText.includes("ok = saveLocalProjects(next);") && !appSaveText.includes("saveRecentEdits(updated);") && appSaveText.includes("saveRecentEdits(updatedEdits);") && shellSaveText.includes("await onSaveSet(result.set, result.activeFile, result.writes)"), "explicit save awaits durable commit before exit and recent-edit side effects are outside React updaters");
+ok(appSaveText.includes("await commitLocalProjects(next, writes)") && !appSaveText.includes("ok = saveLocalProjects(next);") && !appSaveText.includes("saveRecentEdits(updated);") && appSaveText.includes("saveRecentEdits(updatedEdits);") && shellSaveText.includes("await onSaveSet(result.set, result.activeFile, result.writes, await openingBase.current?.pending ?? null)"), "explicit save awaits durable commit before exit and recent-edit side effects are outside React updaters");
 // ---- 文档历史层：按 doc 分栈的撤销/重做（纯函数） ----
 const dh = await import(pathToFileURL(join(dir, "documentHistory.js")).href);
 const docCollect = await import(pathToFileURL(join(dir, "documentCollect.js")).href);
+const editStoreMod = await import(pathToFileURL(join(dir, "editStore.js")).href);
 const keyMap = await import(pathToFileURL(join(dir, "keyMapping.js")).href);
 const chartExport = await import(pathToFileURL(join(dir, "chartExport.js")).href);
 const book = dh.createDocumentHistory();
@@ -254,7 +260,132 @@ const projEdited = os.parseOsu(src.replace("Version:Hard", "Version:Hard Edited"
 const projPatch = projHelper.snapshotMapPatch(projEdited);
 ok(projPatch.meta.title === "Test Song" && projPatch.diff.name === "Hard Edited" && projPatch.diff.overallDifficulty === 7 && projHelper.snapshotPatchDiffers(projBase, projEdited) && !projHelper.snapshotPatchDiffers(projBase, os.parseOsu(src)), "project snapshot helper builds metadata patches and detects changes against the base chart");
 const projSrc = ["editor/EditorShell.tsx", "editor/features/SideRailPanels.tsx", "editor/versionStore.ts", "editor/hooks/useDocumentHistory.ts"].map((p) => readFileSync(root + p, "utf8")).join("\n");
-ok(projSrc.includes('"project::" + suite.folder') && projSrc.includes("createProjectVersion") && projSrc.includes("includeAll: true") && projSrc.includes("docHistory.clearOtherDocs") && projSrc.includes("setCreatedDiffs(incomingCreated)") && !projSrc.includes('suite.folder + "::" + currentDiff.file + "::"'), "version snapshots are project-scoped for manual create, autosave, and cross-difficulty restore");
+ok(projSrc.includes('"project::" + setKey(suite)') && projSrc.includes("createProjectVersion") && projSrc.includes("includeAll: true") && projSrc.includes("docHistory.clearOtherDocs") && projSrc.includes("setCreatedDiffs(incomingCreated)") && !projSrc.includes('suite.folder + "::" + currentDiff.file + "::"'), "version snapshots are keyed by set identity and project-scoped for manual create, autosave, and cross-difficulty restore");
+// P0-02：还原快照时其它难度以各自原谱为基线计算 dirty（只改音符也要进入保存计划）；恢复锁防重复/防覆盖。
+const restoredSame = editStoreMod.createRestoredEditStore([{ id: "n1", column: 0, startTime: 2000, isHold: false }], [{ id: "n1", column: 0, startTime: 2000, isHold: false }]);
+ok(restoredSame.getState().dirty === false, "restored store equals its original baseline when restored notes match the original chart");
+const restoredEdited = editStoreMod.createRestoredEditStore([{ id: "n1", column: 0, startTime: 2000, isHold: false }], [{ id: "n1", column: 1, startTime: 2345, isHold: false }]);
+ok(restoredEdited.getState().dirty === true, "restored store is dirty when restored notes differ from the original chart");
+const snapSuite = { folder: "F", diffs: [mkDiff("a.osu", "A"), mkDiff("b.osu", "B")] };
+const snapKeyB = docCollect.editorDocTag("F", "b.osu");
+const snapOut = await docCollect.collectEditedTexts({ suite: snapSuite, currentFile: "a.osu", slots: { stores: new Map([[snapKeyB, restoredEdited]]), timingEdits: {}, previewEdits: {}, mapPatches: {} }, loadChart: async () => src });
+ok(typeof snapOut["b.osu"] === "string" && snapOut["b.osu"].includes("2345,1") && snapOut["b.osu"] !== src, "notes-only restored sibling is serialized into the save plan instead of being skipped as clean");
+ok(shellSaveText.includes("createRestoredEditStore(chartToManiaNotes(plan.base), plan.notes)") && shellSaveText.includes("restoringRef.current = true") && shellSaveText.includes("versions.restoreBusy") && shellSaveText.includes("versions.restoreStale") && !shellSaveText.includes("storesRef.current.set(plan.doc, createEditStore(plan.notes))"), "project snapshot restore baselines siblings on their own chart, locks re-entry, and aborts when edits changed during the async read");
+ok(readFileSync(root + "editor/i18n/zh.ts", "utf8").includes('"versions.restoreStale"') && readFileSync(root + "editor/i18n/en.ts", "utf8").includes('"versions.restoreStale"') && readFileSync(root + "editor/i18n/zh.ts", "utf8").includes("只有当前难度可用撤销返回") && readFileSync(root + "editor/i18n/en.ts", "utf8").includes("only the current difficulty can be undone"), "restore lock/stale copy exists in zh and en and documents the undo scope");
+// ---- P0-03：来源身份（来源 + 曲库指纹 + folder）统一用于读谱/写回核验与收藏、歌单、版本、星级缓存 ----
+ok(identity.hashLibraryRoot("E:\\Songs\\") === identity.hashLibraryRoot("e:/songs") && identity.hashLibraryRoot("C:/Songs/A") !== identity.hashLibraryRoot("C:/Songs/B") && identity.hashLibraryRoot("") === "", "library root fingerprint normalizes Windows path/case and leaves unknown roots without identity");
+const idBase = mkSuite();
+const libA = { ...idBase, source: { kind: "library", libraryId: "lib-aaaaaaaa" } };
+const libB = { ...idBase, source: { kind: "library", libraryId: "lib-bbbbbbbb" } };
+const local = { ...idBase, source: { kind: "local" } };
+const unknownLib = { ...idBase, source: { kind: "library", libraryId: "" } };
+ok(identity.setKey(libA) === "library::lib-aaaaaaaa::lib-song" && identity.setKey(local) === "local::lib-song" && identity.setKey(idBase) === "local::lib-song" && identity.sourceOf(idBase).kind === "local" && identity.sourceOf(unknownLib).kind === "library" && identity.setKey(unknownLib) === "library::::lib-song" && identity.setKey(unknownLib) !== identity.setKey(local), "identity key separates source/library/folder; missing source defaults to local while an unknown-root library keeps its own key space");
+ok(identity.resolveWriteBackTarget(unknownLib, "lib-aaaaaaaa", [libA, unknownLib]) === null && identity.canWriteBack({ kind: "library", libraryId: "" }, "lib-aaaaaaaa") === false, "library set with an empty root fingerprint never writes back");
+ok(identity.tagLibrarySets([idBase], "lib-aaaaaaaa")[0].source.libraryId === "lib-aaaaaaaa" && identity.tagLocalSets([libA, idBase]).every((x) => x.source.kind === "local"), "scan tagging stamps library source and local tagging never leaks a library source into local projects");
+const amb = identity.migrateLegacyKeys(["lib-song", "library::lib-bbbbbbbb::lib-song"], [libA, local]);
+ok(!amb.changed && amb.keys[0] === "lib-song" && amb.keys[1] === "library::lib-bbbbbbbb::lib-song", "legacy bare folder with same-name ambiguity stays pending and scoped keys are untouched");
+const migrated = identity.migrateLegacyKeys(["lib-song"], [libB]);
+ok(migrated.changed && migrated.keys[0] === "library::lib-bbbbbbbb::lib-song", "legacy bare folder migrates only when it matches exactly one loaded set");
+const sw1 = identity.resolveWriteBackTarget(libA, "lib-aaaaaaaa", [libA, local]);
+ok(!!sw1 && sw1 === libA, "library set writes back only when its source fingerprint matches the current library root and scanned set");
+ok(identity.resolveWriteBackTarget(libA, "lib-cccccccc", [libA, local]) === null && identity.resolveWriteBackTarget(libB, "lib-aaaaaaaa", [libA, libB, local]) === null, "a set from another library never writes back after switching the library root");
+ok(identity.resolveWriteBackTarget(local, "lib-aaaaaaaa", [libA, local]) === null && identity.resolveWriteBackTarget({ folder: "lib-song" }, "lib-aaaaaaaa", [libA]) === null && identity.resolveWriteBackTarget(libA, "", [libA]) === null, "local and unknown-source sets never write back to the library");
+const idAppSrc = readFileSync(root + "app/App.tsx", "utf8");
+const idShellSrc = readFileSync(root + "editor/EditorShell.tsx", "utf8");
+const idRatingSrc = readFileSync(root + "editor/useSetRatings.ts", "utf8");
+const idSaveSrc = readFileSync(root + "editor/lib/saveEditedSet.ts", "utf8");
+const idQuerySrc = readFileSync(root + "main/library/query.ts", "utf8");
+ok(idAppSrc.includes("resolveWriteBackTarget(activeSet") && idAppSrc.includes("tagLibrarySets(batch, libraryId)") && idAppSrc.includes("tagLocalSets(loadLocalProjects())") && !idAppSrc.includes("remoteSetsRef.current.find((item) => item.folder === activeSet.folder)") && idAppSrc.includes('source: { kind: "local" }'), "App verifies write-back target by identity, tags scanned/local sets, and stores local copies as local");
+ok(idAppSrc.includes("favs.has(key)") && idAppSrc.includes("toggleFavorite(key)") && idAppSrc.includes("migrateLegacyKeys") && idAppSrc.includes("folder={picker.key}") && idAppSrc.includes("setByKey.get(f)") && !idAppSrc.includes("favs.has(s.folder)") && !idAppSrc.includes("favs.has(x.folder)"), "favorites, picker, playlists and legacy migration use scoped identity keys in App");
+ok(idAppSrc.includes("setByKey.get(selected.key)") && idAppSrc.includes("key: targetKey") && idAppSrc.includes("key: localKey") && idAppSrc.includes("source: source.source"), "selection and post-save state are keyed by set identity");
+ok(idShellSrc.includes('"project::" + setKey(suite)') && !idShellSrc.includes('"project::" + suite.folder') && idShellSrc.includes('ratings[setKey(suite) + "::" + item.file]') && !idShellSrc.includes("ratings[suite.folder") && idShellSrc.includes('loadChartFor(suiteSourceKind === "library"') && idShellSrc.includes("STORAGE_PREFIXES.rateDiffs + setKey(songSet)"), "editor reads charts by fixed source, keys versions/ratings/Rate drafts by identity");
+ok(idRatingSrc.includes("loadChartFor(source") && idRatingSrc.includes("const scope = suite ? setKey(suite)") && idRatingSrc.includes('scope + "::" + d.file') && !idRatingSrc.includes('folder + "::" + d.file'), "set ratings cache and chart reads are scoped by set identity and source");
+ok(idSaveSrc.includes("loadChartFor(input.suite?.source") && !idSaveSrc.includes("io?.loadChart ?? loadChart)"), "save plan reads sibling charts by the opened source instead of local-first loading");
+ok(idQuerySrc.includes("liked.has(setKey(song))") && !idQuerySrc.includes("liked.has(song.folder)"), "liked-only query matches scoped identity keys, so same-name sets stay separate");
+// 复审补丁：旧记录迁移时序、fallback 来源、参考星级 scope、旧 Rate/书签歧义、映射面板来源读取与最近编辑。
+ok(idAppSrc.includes('if (scan !== "ok" || sets.length === 0) return;') && idAppSrc.includes('}, [scan, sets, favs, playlists]);') && idAppSrc.includes("legacyRateDraftsAllowed={!activeSet || sets.filter((s) => s.folder === activeSet.folder).length <= 1}") && idAppSrc.includes("rememberEdit(recentEditsRef.current, targetKey)") && idAppSrc.includes("rememberEdit(recentEditsRef.current, localKey)"), "legacy favorites/playlists wait for a completed library scan; legacy Rate/bookmark fallback is disabled on same-name ambiguity; recent edits use identity keys");
+ok(idShellSrc.includes('import { hashLibraryRoot, setKey, tagLibrarySets } from "../app/setIdentity"') && idShellSrc.includes("tagLibrarySets(list, libraryId)") && idShellSrc.includes("const legacyRateDiffsKey = songSet && legacyRateDraftsAllowed ?") && idShellSrc.includes("useEditorBookmarks(suite, currentDiff, (n) => t(\"shell.defaultBookmark\", { n }), bookmarkIO, legacyRateDraftsAllowed)"), "EditorShell fallback library sets carry a library source and legacy Rate drafts/bookmarks are read only when unambiguous");
+const refScopeSrc = readFileSync(root + "editor/lib/referenceDifficulty.ts", "utf8") + readFileSync(root + "editor/hooks/useReferenceMode.ts", "utf8");
+ok(refScopeSrc.includes("scope: setKey(suite)") && refScopeSrc.includes('ratings[scope + "::" + a.file]') && !refScopeSrc.includes('folder + "::"'), "reference candidates read the same set-scoped rating keys that useSetRatings writes");
+const bmSrc = readFileSync(root + "editor/hooks/useEditorBookmarks.ts", "utf8");
+ok(bmSrc.includes("io.prefix + setKey(suite)") && bmSrc.includes("legacyAllowed && suite") && bmSrc.includes("if (raw === null && legacyKey) raw = io.read(legacyKey)"), "bookmarks are stored under the set identity key with legacy bare-folder read only when unambiguous");
+const mapSrc = readFileSync(root + "main/mapping/MarathonPanel.tsx", "utf8") + readFileSync(root + "main/mapping/MergePackPanel.tsx", "utf8");
+ok(!mapSrc.includes("loadChart(") && mapSrc.includes("loadChartFor(s.source, s.folder, d.file)"), "merge/marathon resource lookup reads charts from each set's own source");
+const filterSrc = readFileSync(root + "app/hooks/useLibraryFilters.ts", "utf8");
+ok(filterSrc.includes("recentEdits[setKey(b)]") && !filterSrc.includes("recentEdits[song.folder]"), "recent-edit view looks up scoped set keys");
+// ---- P0-04：内存 Rate ID 与目标 .osu 文件名分离；新建文件不覆盖已有文件；成功落盘后才清理草稿 ----
+const cf = await import(pathToFileURL(join(dir, "chartFile.js")).href);
+ok(cf.isTargetOsuFile("a.osu") && !cf.isTargetOsuFile("ciel-memory-x") && !cf.isTargetOsuFile("../a.osu") && !cf.isTargetOsuFile("a") && cf.isMemoryRateId("ciel-memory-x") && !cf.isMemoryRateId("ciel-rate-abc-1.osu"), "target .osu filename check rejects memory ids and path segments while recognizing legal files");
+const genF = cf.makeRateFileName(new Set(["ciel-rate-abc-1.osu", "CIEL-RATE-ABC-2.OSU"]), 0, parseInt("abc", 36));
+ok(/^ciel-rate-[0-9a-z]+-\d+\.osu$/.test(genF.file) && genF.file !== "ciel-rate-abc-1.osu" && genF.file.toLowerCase() !== "ciel-rate-abc-2.osu" && genF.seq >= 3, "new Rate target names are legal .osu and skip taken names case-insensitively");
+// 一次保存两个内存 Rate：分别得到不同合法目标名，原难度文件名保持；写盘键里没有 ciel-memory-*。
+const multiRateSuite = { ...mkSuite(), diffs: [...mkSuite().diffs, { ...mkDiff("ciel-memory-r1", "1.2x"), rate: 1.2 }, { ...mkDiff("ciel-memory-r2", "1.5x"), rate: 1.5 }] };
+saved = []; const mr = await sv.saveEditedSet(mkInput({ suite: multiRateSuite, currentDiff: multiRateSuite.diffs[2], diffName: "1.2x", text: src, editedTexts: { "ciel-memory-r2": src } }), ioOk);
+const mrFiles = saved.map((w) => w.file);
+const mrRates = mrFiles.filter((f) => /^ciel-rate-[0-9a-z]+-\d+\.osu$/.test(f));
+ok(mr.ok && mrFiles.length === 4 && mrFiles.includes("a.osu") && mrFiles.includes("b.osu") && mrRates.length === 2 && new Set(mrFiles).size === 4 && mrRates.includes(mr.activeFile) && !mrFiles.some((f) => f.startsWith("ciel-memory-")) && mr.set.diffs.some((d) => d.file === mr.activeFile && d.rate === 1.2) && mr.set.diffs.some((d) => d.rate === 1.5), "multiple memory Rates get distinct legal .osu target names in one save plan while original files keep their names");
+// 已在 suite 上是合法 .osu 名的 Rate（新格式/已保存）保持原名，不会再次改名。
+const namedRateSuite = { ...mkSuite(), diffs: [...mkSuite().diffs, { ...mkDiff("ciel-rate-real-1.osu", "1.2x"), rate: 1.2 }] };
+saved = []; const namedRate = await sv.saveEditedSet(mkInput({ suite: namedRateSuite, currentDiff: namedRateSuite.diffs[2], diffName: "1.2x", text: src }), ioOk);
+ok(namedRate.ok && namedRate.activeFile === "ciel-rate-real-1.osu" && saved.some((w) => w.file === "ciel-rate-real-1.osu"), "a Rate that already has a legal .osu target name keeps it on save");
+const p04Shell = readFileSync(root + "editor/EditorShell.tsx", "utf8");
+const p04App = readFileSync(root + "app/App.tsx", "utf8");
+const p04Main = readFileSync(root + "src-tauri/src/main.rs", "utf8");
+const p04Save = readFileSync(root + "editor/lib/saveEditedSet.ts", "utf8");
+const p04Zh = readFileSync(root + "editor/i18n/zh.ts", "utf8");
+const p04En = readFileSync(root + "editor/i18n/en.ts", "utf8");
+ok(p04Shell.includes("|| createdDiffs.length > 0") && p04Shell.includes("!savedIds.has(c.id)") && p04Shell.includes("shell.exitBodyRateLibrary") && p04Shell.includes("shell.exitBodyRateLocal") && p04Shell.includes("d.name === c.name && (d.rate ?? 1) === c.rate"), "creating a Rate marks the document dirty; saved drafts are cleared only after a successful save and already-saved drafts are filtered out; exit dialog names the destination");
+ok(p04Save.includes("makeRateFileName(takenTargets") && p04Save.includes("isMemoryRateId(raw)") && p04Save.includes("const activeFile = active ? targetOf(active.file)"), "save plan maps memory Rate ids to legal target file names instead of leaking ids into writes");
+ok(p04App.includes("isTargetOsuFile(w.file)") && p04App.includes("exclusive: !originalFiles.has(w.file)") && p04App.includes("loadLibraryChart(source.folder, file)") && p04App.includes("const finalActiveFile = rename.get(activeFile) ?? activeFile"), "library write-back probes for existing Rate files, renames on collision, syncs activeFile/saved, and marks new files exclusive");
+const librarySave = readFileSync(root + "src-tauri/src/library_save.rs", "utf8");
+ok(p04Main.includes("#[serde(default)]") && librarySave.includes("exclusive && original.is_some()") && librarySave.includes('return Err("exists".to_string());'), "backend keeps .osu validation and rejects exclusive overwrite of an existing target");
+ok(p04Zh.includes('"shell.exitBodyRateLibrary"') && p04En.includes('"shell.exitBodyRateLibrary"') && p04Zh.includes('"shell.exitBodyRateLocal"') && p04En.includes('"shell.exitBodyRateLocal"'), "Rate save-destination copy exists in zh and en");
+// ---- P1-06/07：版本快照自动/手动淘汰、按项目恢复标记、删除失败保留原项、快照含设计资源 ----
+for (let i = 0; i < 25; i += 1) vs.createProjectVersion("project::auto-evict", { folder: "F", activeFile: null, documents: [] }, "auto" + i, true);
+const manualKeep = vs.createProjectVersion("project::auto-evict", { folder: "F", activeFile: null, documents: [] }, "manual", false);
+const autoList = vs.listVersions("project::auto-evict");
+ok(autoList.length === 20 && !!manualKeep && autoList.some((v) => v.stamp === manualKeep.stamp) && autoList.filter((v) => v.auto === true).length === 19, "25 automatic snapshots + 1 manual: the manual one survives and automatic ones are evicted first at the 20 cap");
+const trimmed5 = vs.trimSnapshots(autoList, 5);
+ok(trimmed5.length === 5 && trimmed5.some((v) => v.stamp === manualKeep.stamp), "emergency trim to 5 still prefers keeping manual snapshots");
+vs.markRecovery("project::A", "stamp-a", 100); vs.markRecovery("project::B", "stamp-b", 200);
+ok(vs.readRecovery("project::A")?.stamp === "stamp-a" && vs.readRecovery("project::B")?.stamp === "stamp-b" && vs.readRecovery()?.stamp === "stamp-b", "recovery markers are stored per project (no-arg read still returns the newest)");
+vs.clearRecovery("project::A");
+ok(vs.readRecovery("project::A") === null && vs.readRecovery("project::B")?.stamp === "stamp-b", "clearing one project's recovery marker keeps the other project's marker");
+localStorage.clear();
+const dv1 = vs.createVersion("project::del-fail", "t1", "a");
+const dv2 = vs.createVersion("project::del-fail", "t2", "b");
+localStorage.failValue = '"stamp":"v';
+const delResult = vs.removeVersion("project::del-fail", dv2.stamp);
+localStorage.failValue = null;
+ok(!!dv1 && !!dv2 && delResult === null && vs.listVersions("project::del-fail").length === 2 && vs.listVersions("project::del-fail").some((v) => v.stamp === dv2.stamp), "failed snapshot delete returns null and keeps the original list");
+ok(vs.removeVersion("project::del-fail", dv2.stamp)?.length === 1, "snapshot delete succeeds after storage recovers");
+const vsSrc = readFileSync(root + "editor/versionStore.ts", "utf8");
+const sideSrc = readFileSync(root + "editor/features/SideRailPanels.tsx", "utf8");
+const editSrc2 = readFileSync(root + "editor/EditorShell.tsx", "utf8");
+const vZh = readFileSync(root + "editor/i18n/zh.ts", "utf8");
+const vEn = readFileSync(root + "editor/i18n/en.ts", "utf8");
+ok(vsSrc.includes("export function trimSnapshots") && vsSrc.includes("if (out[i].auto)") && vsSrc.includes("trimSnapshots(all, 5)") && vsSrc.includes("removeVersion(key: string, stamp: string): VersionSnapshot[] | null") && vsSrc.includes("readRecovery(key?: string)"), "version store evicts automatic snapshots first, falls back to 5 entries, reports delete write failure, and keeps per-project recovery markers");
+ok(sideSrc.includes("if (next === null) { setMessage(t(\"versions.deleteFailed\")); return; }") && sideSrc.includes("refreshTick") && vZh.includes('"versions.deleteFailed"') && vEn.includes('"versions.deleteFailed"'), "version panel keeps entries and shows a failure when a delete write fails, and refreshes on the autosave tick");
+ok(editSrc2.includes("const delay = Math.min(8000, Math.max(0, since + 60000 - Date.now()))") && editSrc2.includes("createProjectVersion(versionStoreKey, snap.project, t(\"versions.autosaveLabel\"), true)") && editSrc2.includes("readRecovery(versionStoreKey)") && editSrc2.includes("clearRecovery(versionStoreKey ?? undefined)") && editSrc2.includes("assets: {") && editSrc2.includes("if (assets) {") && editSrc2.includes("setVersionTick((n) => n + 1)"), "autosave has a 60s max wait, marks automatic snapshots, stores design assets in snapshots, restores them, and ticks the panel");
+// ---- P1-08：Rate 精确倍率输入、累计命名预览、事件/书签随倍率缩放与音频提示 ----
+const rateSrc = src.replace("[Metadata]", "[Editor]\nBookmarks: 15000, 30000\n\n[Events]\n0,0,\"bg.jpg\",0,0\n2,60000,70000\nVideo,60000,\"v.mp4\"\n\n[Metadata]");
+const rateText = oe.createRateOsuText(rateSrc, [{ id: "n1", column: 0, startTime: 60000, endTime: undefined, isHold: false }], 4, 1.25, "EASY 1.25x");
+ok(rateText.includes("2,48000,56000") && rateText.includes('Video,48000,"v.mp4"') && rateText.includes('0,0,"bg.jpg"') && /Bookmarks:\s*12000,\s*24000/.test(rateText) && rateText.includes("60000") === false && rateText.includes("AudioFilename: a.mp3"), "rate 1.25× rescales a 60s break/video and bookmarks (48s/12s/24s), leaves background untouched, and keeps the original audio reference");
+const duplicateRate = oe.rateDifficultyName("EASY 1.20x", 1.5, ["EASY 1.50x"]);
+ok(duplicateRate === "EASY 1.50x (2)" && railLabels.railDifficultyLabelParts(duplicateRate).suffix === "1.50x (2)" && railLabels.railDifficultyLabelParts("Long Name [1.25x Rate]").name === "Long Name", "rate duplicates and legacy names keep visible suffixes");
+ok(oe.rateDifficultyName("EASY 1.20x", 1.5) === "EASY 1.50x" && oe.rateDifficultyName("EASY", 1.02459) === "EASY 1.02x", "cumulative Rate naming strips the previous suffix and uses the effective multiplier");
+const ratePanelSrc = readFileSync(root + "editor/tools/rates/RateChangerPanel.tsx", "utf8");
+const rateToolSrc = readFileSync(root + "editor/tools/rates/index.tsx", "utf8");
+const rateTypesSrc = readFileSync(root + "editor/tools/base/types.ts", "utf8");
+ok(ratePanelSrc.includes("applyRate(value / baseBpm, false)") && !ratePanelSrc.includes("pick(value / baseBpm)") && ratePanelSrc.includes("rateScale") && ratePanelSrc.includes("rateDifficultyName(difficultyName, effectiveRate, existingNames)") && ratePanelSrc.includes("rate.audioWarning") && rateToolSrc.includes("rateScale={context.rateScale}") && rateTypesSrc.includes("rateScale?: number") && editSrc2.includes("rateScale: timeScale"), "Rate panel takes exact manual rate/BPM input, previews cumulative naming via rateScale, and warns about matching audio");
+ok(vZh.includes('"rate.audioWarning"') && vEn.includes('"rate.audioWarning"') && readFileSync(root + "editor/osuEdit.ts", "utf8").includes("scaleRateEventsAndBookmarks(text, eol, safeRate)"), "Rate audio/event copy exists in zh/en and createRateOsuText scales events/bookmarks");
+// ---- P1-09：压缩包原生 .osu 保留原文 + 模式校验 + 资源路径优先 ----
+const projActionsSrc = readFileSync(root + "main/mapping/useProjectActions.ts", "utf8");
+ok(projActionsSrc.includes("const parsed = parseOsuFile(entry.name, rawText);") && projActionsSrc.includes("text: rawText") && projActionsSrc.includes("entry = byPath.get(rel) ?? uniqueByBase(baseNameOf(clean));") && projActionsSrc.includes("return hit && hit.count === 1 ? hit.entry : undefined;") && !projActionsSrc.includes("parseOsuChart(rawText)"), "zip import keeps native .osu text verbatim with mania-only validation and resolves assets by relative path before a unique base-name fallback");
+// ---- P1-11（前端部分）：设计读取按类型取消旧请求并提示失败；视频偏移可为负 ----
+ok(oe.writeVideoEvent(src, "v.mp4", -500).includes('Video,-500,"v.mp4"'), "video event offset keeps negative values instead of clamping to zero");
+ok(editSrc2.includes("const designReadSeqRef = useRef({ audio: 0, background: 0, video: 0 });") && editSrc2.includes("if (seq !== designReadSeqRef.current.video) return;") && editSrc2.includes("reportDesignReadFailed") && editSrc2.includes("shell.designReadFailed") && editSrc2.includes("designReadSeqRef.current.background += 1; setDesignBg(null)"), "design asset reads cancel stale requests per asset type, invalidate on remove/revert, and report read failures");
+ok(vZh.includes('"shell.designReadFailed"') && vEn.includes('"shell.designReadFailed"'), "design read failure copy exists in zh and en");
 const cleanSuite = { folder: "F", diffs: [mkDiff("clean.osu", "CLEAN"), mkDiff("cur.osu", "CUR")] };
 const cleanRaw = src.replace("AudioFilename: a.mp3", "AudioFilename: old-clean.mp3");
 const cleanOut = await docCollect.collectEditedTexts({ suite: cleanSuite, currentFile: "cur.osu", slots: { stores: new Map(), timingEdits: {}, previewEdits: {}, mapPatches: {} }, loadChart: async (_folder, file) => cleanRaw, assetNames: { audio: "new-audio.mp3" } });
@@ -274,7 +405,8 @@ ok(/PreviewTime:\s*777/.test(colOut2["ciel-memory-x"]) && colOut2["ciel-memory-x
 const mergedColSuite = docCollect.suiteWithCreatedDiffs(colSuite, createdCol);
 ok(mergedColSuite.diffs.length === 3 && docCollect.suiteWithCreatedDiffs(mergedColSuite, createdCol).diffs.length === 3, "suiteWithCreatedDiffs merges created Rates once");
 saved = []; const colSave = await sv.saveEditedSet({ ...mkInput({}), suite: mergedColSuite, currentDiff: colSuite.diffs[1], diffName: "B", text: colOut2["b.osu"] ?? src, editedTexts: colOut }, ioOk);
-ok(colSave.ok && colSave.set.diffs.length === 3 && saved.length === 3 && saved.some((w) => w.file === "a.osu" && w.text === colOut["a.osu"]) && saved.some((w) => w.file === "ciel-memory-x" && w.text === colOut["ciel-memory-x"]), "save plan writes the dirty sibling and created Rate into the new project");
+const colSaveRateWrite = saved.find((w) => /^ciel-rate-[0-9a-z]+-\d+\.osu$/.test(w.file));
+ok(colSave.ok && colSave.set.diffs.length === 3 && saved.length === 3 && saved.some((w) => w.file === "a.osu" && w.text === colOut["a.osu"]) && !!colSaveRateWrite && colSaveRateWrite.text === colOut["ciel-memory-x"] && colSave.set.diffs.some((d) => d.file === colSaveRateWrite.file && d.rate === 1.2) && !saved.some((w) => w.file.startsWith("ciel-memory-")), "save plan writes the dirty sibling and maps the created Rate memory id to a legal .osu target");
 // 保存后重算索引元数据（09）：OD/HP/预览点/键数/难度名来自已提交的文本，不沿用旧 SongDiff。
 const metaSrc = src.replace(/^CircleSize:4$/m, "CircleSize:7").replace(/^OverallDifficulty:8$/m, "OverallDifficulty:6.7").replace(/^HPDrainRate:8$/m, "HPDrainRate:9").replace(/^PreviewTime:\s*2000$/m, "PreviewTime:-1").replace(/^Version:Hard$/m, "Version:Hard 7K");
 saved = []; const metaSave = await sv.saveEditedSet({ ...mkInput({}), text: metaSrc, suite: mkSuite(), currentDiff: mkSuite().diffs[1], diffName: "Hard 7K" }, ioOk);
@@ -319,6 +451,11 @@ const capsText = readFileSync(root + "src-tauri/capabilities/default.json", "utf
 ok(/"core:window:allow-close"/.test(capsText) && /"core:window:allow-destroy"/.test(capsText), "desktop capabilities allow both close and destroy (onCloseRequested default path)");
 const guardText = readFileSync(root + "app/DesktopWindowGuard.tsx", "utf8");
 ok(guardText.includes('new CustomEvent("ciel:editor-exit-request"') && guardText.includes("closeWindow: true"), "dirty window close forwards the close-intent to the editor");
+// P0-01 退出保护按项目级脏状态拦截：当前难度未就绪（editStore 为 null）时也不能放行；当前文档不可用时保存不得清理恢复标记或退出。
+ok((editorHistoryText.match(/if \(documentDirty\) \{ setExitPrompt\(true\); return; \}/g) || []).length === 2 && !editorHistoryText.includes("documentDirty && editStore"), "back/Esc and desktop close both prompt on project-level dirty state even while the current difficulty is unavailable");
+const saveExitBlock = editorHistoryText.slice(editorHistoryText.indexOf("async function saveAndExit"), editorHistoryText.indexOf("function togglePlayback"));
+ok(saveExitBlock.includes("shell.saveCurrentUnavailable") && saveExitBlock.includes("clearRecovery(versionStoreKey ?? undefined)") && saveExitBlock.indexOf("shell.saveCurrentUnavailable") < saveExitBlock.indexOf("clearRecovery(versionStoreKey ?? undefined)"), "an unavailable current difficulty explains itself, returns before clearing recovery, and never claims a save");
+ok(readFileSync(root + "editor/i18n/zh.ts", "utf8").includes('"shell.saveCurrentUnavailable"') && readFileSync(root + "editor/i18n/en.ts", "utf8").includes('"shell.saveCurrentUnavailable"'), "saveCurrentUnavailable copy exists in zh and en");
 // 桌面窗口装饰改用 tauri-plugin-frame（原生命中区，不再自绘标题栏）
 const cargoText = readFileSync(root + "src-tauri/Cargo.toml", "utf8");
 const mainRsText = readFileSync(root + "src-tauri/src/main.rs", "utf8");
@@ -424,7 +561,6 @@ const layoutEntries = {
   "ciel.editor.setupRailOpen": "1",
   "ciel-editor:placement-tool": "hold",
   "ciel.editor.skillsetCollapsed.v1": "0",
-  "ciel.editor.mapOverview.v1": JSON.stringify({ x: 1 }),
   "ciel.presets.v1": JSON.stringify([{ name: "p" }]),
   "ciel.editorRecovery": JSON.stringify({ key: "A::a", stamp: "s" }),
   "ciel.editor.bookmarks.v2.A::a": JSON.stringify([{ time: 100 }]),
@@ -547,6 +683,11 @@ ok(libKeys.matchesLibraryBind("ArrowLeft", libDefaults.previousTrack) && libKeys
 ok(libKeys.libraryActionForCode("ArrowLeft", libDefaults) === "previousTrack" && libKeys.libraryActionForCode("ArrowRight", libDefaults) === "nextTrack" && libKeys.libraryActionForCode("Space", libDefaults) === "playPause" && libKeys.libraryActionForCode("Enter", libDefaults) === "confirm" && libKeys.libraryActionForCode("Escape", libDefaults) === null, "library action lookup maps keys to actions and ignores unbound keys");
 const libClash = libSettings.findLibraryKeybindConflicts({ ...libDefaults, nextTrack: "ArrowLeft" });
 ok(libSettings.findLibraryKeybindConflicts(libDefaults).length === 0 && libClash.length === 1 && libClash[0].code === "ArrowLeft" && libClash[0].actions.join(",") === "previousTrack,nextTrack", "library keybind conflict detection catches duplicate bindings");
+const { timelineKeyboardTarget: arrowSeek } = await import(pathToFileURL(join(dir, "timelineKeys.js")).href);
+ok(["ArrowRight", "ArrowUp"].every(key => arrowSeek(key, 2000, 8000) === 3000 && arrowSeek(key, 5000, 8000, true) === 8000), "forward audio arrows step and clamp");
+ok(["ArrowLeft", "ArrowDown"].every(key => arrowSeek(key, 2000, 8000) === 1000 && arrowSeek(key, 2000, 8000, true) === 0), "backward audio arrows step and clamp");
+const migratedKeys = libSettings.normalizeCielSettings({editorKeybinds:{volumeUp:"ArrowUp",volumeDown:"ArrowDown",playPause:"KeyP"}}).editorKeybinds;
+ok(migratedKeys.volumeUp === "F10" && migratedKeys.volumeDown === "F9" && migratedKeys.playPause === "KeyP", "old volume bindings release the audio seek arrows without resetting unrelated keys");
 const libNormEmpty = libSettings.normalizeCielSettings({});
 ok(libNormEmpty.libraryKeybinds.previousTrack === "ArrowLeft" && libNormEmpty.libraryKeybinds.nextTrack === "ArrowRight" && libNormEmpty.libraryKeybinds.playPause === "Space", "normalizeCielSettings fills default library keybinds for old/missing settings");
 const libNormCustom = libSettings.normalizeCielSettings({ libraryKeybinds: { previousTrack: "KeyJ", nextTrack: "KeyL", playPause: "", bad: 123 }, editorKeybinds: { playPause: "KeyP" } });

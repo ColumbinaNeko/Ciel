@@ -1,13 +1,13 @@
 /** 编辑器全局快捷键（全部来自设置里的可重绑键位）：window keydown/keyup 监听，抽离 EditorShell 状态。 */
 import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
-import { controlOwnsKey } from "../../shared/keyboardScope";
+import { composing, controlOwnsKey, isTextEntryTarget } from "../../shared/keyboardScope";
 import { media } from "../../media";
 import type { CielSettings } from "../../shared/settings";
 import type { AppSettings, ViewState } from "../types";
 import { MAX_SCROLL_SPEED, MIN_SCROLL_SPEED } from "../types";
 import { bookmarkInDirection } from "../lib/bookmarks";
 import { matchesBind, type EditorAction } from "../lib/editorKeybinds";
-import { isTextEntryTarget } from "../../shared/keyboardScope";
+import { timelineKeyboardTarget } from "../lib/timelineKeys";
 import { dialogIsOpen, shortcutOverlayIsOpen } from "./useDialog";
 import { closestDivisor, nextSnapPreset, presetDivisors, snapDivisorForCode, stepDivisor } from "../lib/snapPresets";
 
@@ -26,6 +26,7 @@ export type EditorHotkeysDeps = {
   setView: Dispatch<SetStateAction<ViewState>>;
   patchSettings: (patch: Partial<AppSettings>) => void;
   getCurrentTime: () => number;
+  durationMs: number;
   seekTo: (ms: number, transition?: "instant" | "smooth") => void;
   bookmarks: number[];
   addBookmark: (time: number) => void;
@@ -68,6 +69,23 @@ export function useEditorHotkeys(deps: EditorHotkeysDeps) {
       release();
     };
   }, [suspended, slowPrevRateRef, cielSettings.editorKeybinds.slowMo]);
+
+  useEffect(() => {
+    const seekByArrow = (event: KeyboardEvent) => {
+      if (!/^Arrow(Left|Right|Up|Down)$/.test(event.key) || event.defaultPrevented ||
+          event.altKey || event.ctrlKey || event.metaKey || composing(event)) return;
+      const d = depsRef.current;
+      if (d.suspended || shortcutOverlayIsOpen() || isTextEntryTarget(event.target)) return;
+      if (event.target instanceof Element && event.target.closest('select, [role="combobox"], [role="spinbutton"]')) return;
+      const target = timelineKeyboardTarget(event.key, d.getCurrentTime(), d.durationMs, event.shiftKey);
+      if (target === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      d.seekTo(target, "instant");
+    };
+    window.addEventListener("keydown", seekByArrow, true);
+    return () => window.removeEventListener("keydown", seekByArrow, true);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

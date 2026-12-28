@@ -20,7 +20,9 @@ import { SideNav } from "../main/shell/SideNav";
 import MappingPage from "../main/mapping/MappingPage";
 import Inspector, { InspectorToggle, type InspectorMode } from "../main/inspector";
 import EditorShell from "../editor";
-import { isDesktop, loadLibraryInfo, pickLibraryFolder, scanLibrary, writeLibraryAssets, writeLibraryCharts, type LibraryAssetWrite } from "./capabilities";
+import { isDesktop, loadLibraryChart, loadLibraryInfo, pickLibraryFolder, scanLibrary, saveLibraryProject, type LibraryAssetWrite } from "./capabilities";
+import { hashLibraryRoot, migrateLegacyKeys, resolveWriteBackTarget, setKey, tagLibrarySets, tagLocalSets } from "./setIdentity";
+import { isTargetOsuFile, makeRateFileName } from "../shared/chartFile";
 import { clearSavedLibraryRoot, loadSavedLibraryRoot, saveLibraryRoot } from "./libraryRoot";
 import { loadRecentPlayed, loadRecentEdits, rememberPlayed, rememberEdit, saveRecentPlayed, saveRecentEdits, type RecentPlayedEntry, type RecentEdits } from "./recentActivity";
 import { destroyDesktopWindow } from "./desktopWindow";
@@ -38,7 +40,7 @@ import "../main/styles.css";
 type Notice = { kind: "ok" | "error" | "info"; text: string };
 type PickedFile = { file: File; path: string };
 type DropEntry = { entry: FileSystemEntry; path: string };
-type PickerState = PickerAnchor & { folder: string; title: string };
+type PickerState = PickerAnchor & { key: string; folder: string; title: string };
 const MAX_DROP_FILES = 3000;
 /** 扫描批次合并提交间隔：后台扫得快也按这个节奏刷新列表，避免每批都重算整张索引/重绘长列表。 */
 const SCAN_FLUSH_MS = 150;
@@ -131,8 +133,12 @@ export default function App() {
   const replaceDirTip = tr("library.replaceDirTip");
   // 远端曲库（dev 的 api/songs）与浏览器内导入的谱面分开存：重新扫描只刷新远端，导入的曲目保留。
   const [remoteSets, setRemoteSets] = useState<SongSet[]>([]);
-  const [localSets, setLocalSets] = useState<SongSet[]>(loadLocalProjects);
+  const [localSets, setLocalSets] = useState<SongSet[]>(() => tagLocalSets(loadLocalProjects()));
   const sets = useMemo(() => [...remoteSets, ...localSets], [remoteSets, localSets]);
+  /** 当前曲库根指纹（由扫描时的实际根算出）；写回前必须与集合来源指纹一致。 */
+  const libraryIdRef = useRef("");
+  /** 按身份键查集合：两个同名目录/文件的本地项目与曲库谱面不会互相顶替。 */
+  const setByKey = useMemo(() => new Map(sets.map((item) => [setKey(item), item])), [sets]);
   const [scan, setScan] = useState<"idle" | "loading" | "ok" | "error">("idle");
   const [scanError, setScanError] = useState("");
   const [scanProgress, setScanProgress] = useState<{ scanned: number; total: number } | null>(null);
@@ -146,7 +152,7 @@ export default function App() {
   const pendingSetsRef = useRef<SongSet[]>([]);
   const pendingProgressRef = useRef<{ scanned: number; total: number } | null>(null);
   const flushTimerRef = useRef<number | null>(null);
-  const [selected, setSelected] = useState<{ folder: string; diff?: Diff } | null>(null);
+  const [selected, setSelected] = useState<{ folder: string; diff?: Diff; key?: string } | null>(null);
   const [scene, setScene] = useState<"library" | "editor">(() => new URLSearchParams(window.location.search).has("editor") ? "editor" : "library");
   const [mappingOpen, setMappingOpen] = useState(false);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>(() => (new URLSearchParams(window.location.search).has("inspector") ? "docked" : "closed"));
@@ -182,8 +188,28 @@ export default function App() {
   const recentEditsRef = useRef(recentEdits); recentEditsRef.current = recentEdits;
   const { favs, playlists, playlistsRef, commitPlaylists, mutatePlaylists, mutateFavs, toggleFavorite } = useCollections();
 
+  // 旧收藏/歌单只有裸 folder：等一次完整曲库扫描（scan==="ok"）结束后才迁移，避免只看到本地项目或重扫清空窗口时误迁移；
+  // 唯一匹配到当前集合时才迁移，同名歧义或尚未加载时保留原样待确认，不猜测。
+  useEffect(() => {
+    if (scan !== "ok" || sets.length === 0) return;
+    const fav = migrateLegacyKeys([...favs], sets);
+    if (fav.changed) mutateFavs(() => new Set(fav.keys));
+    let playlistsChanged = false;
+    const migrated = playlists.map((pl) => {
+      const res = migrateLegacyKeys(pl.folders, sets);
+      if (!res.changed) return pl;
+      playlistsChanged = true;
+      return { ...pl, folders: res.keys };
+    });
+    if (playlistsChanged) mutatePlaylists(() => migrated);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scan, sets, favs, playlists]);
+
+  /** 最近一次由 play() 发起的集合身份：track.id 本身不含来源，用它辅助判定正在播放的是同名集合中的哪一个。 */
+  const playKeyRef = useRef("");
   const play = (set: SongSet, diff?: Diff) => {
-    setSelected({ folder: set.folder, diff });
+    playKeyRef.current = setKey(set);
+    setSelected({ folder: set.folder, diff, key: setKey(set) });
     // 播放队列 = 当前可见列表（顺序播放/列表循环按它走）；点歌不改列表顺序：已在队列里就原位播放，否则去重放队首。
     media.playFromQueue(toTrack(set, diff), { owner: "library", start: "start" });
   };
@@ -220,9 +246,15 @@ export default function App() {
     const previous = remoteSetsRef.current;
     setScan("loading"); setScanError(""); setScanProgress(null); setRemoteSets([]);
     try {
+      // 本次扫描固定的曲库身份：桌面取当前扫描根，Web 取 dev 曲库根；指纹随扫描结果一起打到集合上。
+      const effectiveRoot = libraryRootOverride ?? (await loadLibraryInfo().then((info) => info.root ?? "").catch(() => ""));
+      if (token !== scanTokenRef.current) return null;
+      // 拿不到根时：桌面按来源不明处理（空指纹 → 不写回）；Web 用同源标识兜底（单曲库部署稳定）。
+      const libraryId = hashLibraryRoot(effectiveRoot || (isDesktop() ? "" : "web:" + window.location.origin));
+      libraryIdRef.current = libraryId;
       const list = await scanLibrary(libraryRootOverride ?? undefined, (batch, progress) => {
         if (token !== scanTokenRef.current) return;
-        if (batch.length) pendingSetsRef.current.push(...batch);
+        if (batch.length) pendingSetsRef.current.push(...tagLibrarySets(batch, libraryId));
         pendingProgressRef.current = progress;
         scheduleScanFlush();
       }, controller.signal, { refresh: mode === "rescan" });
@@ -230,7 +262,7 @@ export default function App() {
       if (list === null) { clearScanBuffer(); setScan("idle"); return null; }
       flushScanBuffer();
       setScan("ok");
-      return list;
+      return tagLibrarySets(list, libraryId);
     } catch (e) {
       if (token !== scanTokenRef.current) return null;
       clearScanBuffer();
@@ -304,8 +336,10 @@ export default function App() {
     try {
       const list = await scanLibrary(libraryRootOverride ?? undefined, () => {}, controller.signal, { refresh: true });
       if (token !== scanTokenRef.current || !list) return;
-      remoteSetsRef.current = list;
-      setRemoteSets(list);
+      const libraryId = libraryIdRef.current;
+      const tagged = tagLibrarySets(list, libraryId);
+      remoteSetsRef.current = tagged;
+      setRemoteSets(tagged);
     } catch { /* 原文件已写入成功；后台刷新失败不阻止编辑器退出，下次手动重扫会更新。 */ }
   };
 
@@ -417,11 +451,13 @@ export default function App() {
   }, []);
 
   const index = useMemo(() => buildSongIndex(sets), [sets]);
+  /** 真正命中当前已加载集合的收藏数：旧歧义/未迁移的裸键不计入界面显示。 */
+  const likedCount = useMemo(() => sets.filter((x) => favs.has(setKey(x))).length, [sets, favs]);
   const { view, setView, query, setQuery, keyFilter, setKeyFilter, favOnly, setFavOnly, hasBgOnly, setHasBgOnly, hasAudioOnly, setHasAudioOnly, sortKey, setSortKey, layout, setLayout, visible, artistGroups } = useLibraryFilters(index, favs, recentEdits);
   // 主曲库列表（谱面集视图）只挂载视口附近的几十行；行高按 folder 实测缓存，未测的按「主行 + 难度子行」估算。
   const vlist = useVirtualRows({
     count: visible.length,
-    getKey: (i) => visible[i].folder,
+    getKey: (i) => setKey(visible[i]),
     estimateHeight: (i) => {
       const song = visible[i];
       return (layout === "compact" ? 34 : 48) + (showDiffs ? song.diffs.length * 32 + 3 : 0);
@@ -443,7 +479,9 @@ export default function App() {
     }
     return out;
   }, [recentPlayed, index]);
-  const activeSet = selected ? index.byFolder.get(selected.folder) ?? null : null;
+  // 选中项按身份键回查；没有 key 的旧选中才回退按 folder 查找。
+  const activeSet = selected ? (selected.key ? setByKey.get(selected.key) ?? null : index.byFolder.get(selected.folder) ?? null) : null;
+  const isSelectedSet = (s: SongSet) => !!selected && (selected.key ? setKey(s) === selected.key : s.folder === selected.folder);
 
   // 播放器的 track 派生出 PlayerBar 展示用的 playingSet/playingDiff；曲库场景下 selected 跟随实际播放曲目，
   // 避免自动切歌、上一首/下一首后列表灰底还停在旧歌（浏览时的临时键盘选中只由用户方向键改写）。
@@ -451,15 +489,30 @@ export default function App() {
   const playingSep = trackId ? trackId.indexOf("::") : -1;
   const playingFolder = trackId ? (playingSep >= 0 ? trackId.slice(0, playingSep) : trackId) : null;
   const playingFile = playingSep >= 0 && trackId ? trackId.slice(playingSep + 2) : undefined;
-  const playingSet = playingFolder ? index.byFolder.get(playingFolder) ?? null : null;
+  const playingSet = (() => {
+    if (!playingFolder) return null;
+    const tracked = playKeyRef.current ? setByKey.get(playKeyRef.current) : undefined;
+    if (tracked && tracked.folder === playingFolder) {
+      const d = playingFile ? tracked.diffs.find((x) => x.file === playingFile) : undefined;
+      if ((!playingFile || d) && toTrack(tracked, d).id === trackId) return tracked;
+    }
+    return index.byFolder.get(playingFolder) ?? null;
+  })();
   const playingDiff = playingSet && playingFile ? playingSet.diffs.find((d) => d.file === playingFile) : undefined;
 
   // 曲库高亮跟随实际播放：trackId 变化（自动下一首、上一首/下一首、进/出编辑器）才同步；纯方向键浏览不触发。
   useEffect(() => {
     if (scene !== "library" || !playingSet) return;
+    const playingKey = setKey(playingSet);
     setSelected((prev) => {
-      if (prev?.folder === playingSet.folder && (prev?.diff?.file ?? undefined) === (playingDiff?.file ?? undefined)) return prev;
-      return { folder: playingSet.folder, diff: playingDiff };
+      const prevSet = prev?.key ? setByKey.get(prev.key) : null;
+      if (
+        prev && prevSet && prevSet.folder === playingFolder
+        && toTrack(prevSet, prev.diff).id === trackId
+        && (prev.diff?.file ?? undefined) === (playingDiff?.file ?? undefined)
+      ) return prev;
+      if (prev?.key === playingKey && (prev.diff?.file ?? undefined) === (playingDiff?.file ?? undefined)) return prev;
+      return { folder: playingSet.folder, diff: playingDiff, key: playingKey };
     });
   }, [scene, trackId]);
 
@@ -498,42 +551,53 @@ export default function App() {
   /** 打开/关闭“加入歌单”小弹层，并按触发按钮的位置做视口内钳制。 */
   const openPicker = (e: ReactMouseEvent<HTMLElement>, set: SongSet) => {
     e.stopPropagation();
-    if (picker && picker.folder === set.folder) { setPicker(null); return; }
+    const key = setKey(set);
+    if (picker && picker.key === key) { setPicker(null); return; }
     const r = e.currentTarget.getBoundingClientRect();
     const width = 264;
     const height = 360;
     const left = Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8));
     const top = r.bottom + 8 + height > window.innerHeight - 8 ? Math.max(48, r.top - height - 8) : r.bottom + 8;
-    setPicker({ folder: set.folder, title: set.title, left, top });
+    setPicker({ key, folder: set.folder, title: set.title, left, top });
   };
   const togglePickerPlaylist = (playlistId: string) => {
     if (!picker) return;
-    const folder = picker.folder;
-    mutatePlaylists((prev) => toggleFolderInPlaylist(prev, playlistId, folder));
+    const key = picker.key;
+    mutatePlaylists((prev) => toggleFolderInPlaylist(prev, playlistId, key));
   };
   const createPickerPlaylist = (name: string) => {
     if (!picker) return;
-    const folder = picker.folder;
+    const key = picker.key;
     const created = createPlaylist(playlistsRef.current, name);
-    commitPlaylists(addFolderToPlaylist(created.playlists, created.playlist.id, folder));
+    commitPlaylists(addFolderToPlaylist(created.playlists, created.playlist.id, key));
   };
 
   const startRename = (pl: Playlist) => { setConfirmDeleteId(null); setRenaming({ id: pl.id, name: pl.name }); };
   const commitRename = () => {
     if (!renaming) return;
     const { id, name } = renaming;
+    // 保存成功后才关闭输入框；存储写入失败时保留新名称和原歌单，可直接重试。
+    if (!mutatePlaylists((prev) => renamePlaylist(prev, id, name))) {
+      setNotice({ kind: "error", text: tr("notice.playlistSaveFailed") });
+      return;
+    }
     setRenaming(null);
-    mutatePlaylists((prev) => renamePlaylist(prev, id, name));
   };
   const confirmDeletePlaylist = (id: string) => {
+    if (!mutatePlaylists((prev) => deletePlaylist(prev, id))) {
+      setNotice({ kind: "error", text: tr("notice.playlistSaveFailed") });
+      return;
+    }
     setConfirmDeleteId(null);
     if (renaming && renaming.id === id) setRenaming(null);
     if (activePlaylist === id) { setActivePlaylist(null); if (view === "playlist") setView("songs"); }
-    mutatePlaylists((prev) => deletePlaylist(prev, id));
   };
   const createNewPlaylist = () => {
     const created = createPlaylist(playlistsRef.current, nextPlaylistName(playlistsRef.current));
-    commitPlaylists(created.playlists);
+    if (!commitPlaylists(created.playlists)) {
+      setNotice({ kind: "error", text: tr("notice.playlistSaveFailed") });
+      return;
+    }
     setConfirmDeleteId(null);
     setRenaming({ id: created.playlist.id, name: created.playlist.name });
   };
@@ -541,9 +605,10 @@ export default function App() {
   /** 曲库谱面集卡片/行：详细/紧凑走虚拟列表，网格按页渲染；rowIndex 只在虚拟列表里传，用于行高测量。 */
   const renderSetRow = (s: SongSet, rowIndex?: number) => {
     const noAudio = !index.hasAudio.has(s.folder);
-    const rowSel = selected?.folder === s.folder && !selected?.diff;
+    const key = setKey(s);
+    const rowSel = isSelectedSet(s) && !selected?.diff;
     return (
-      <div key={s.folder} data-vrow={rowIndex} className={rowSel ? "cm-set sel" : "cm-set"}>
+      <div key={key} data-vrow={rowIndex} className={rowSel ? "cm-set sel" : "cm-set"}>
         <div className="cm-row-main">
           <button type="button" className={rowSel ? "cm-row sel" : "cm-row"} onClick={() => play(s)}>
             <Cover set={s} size={42} />
@@ -552,12 +617,12 @@ export default function App() {
             <span className="cm-col">{[...new Set(s.diffs.map((d) => d.keys + "K"))].join(" / ")}</span>
             <span className="cm-col cm-col-date">{fmtDate(s.updated)}</span>
           </button>
-          <button type="button" className="cm-fav cm-fav-btn" data-ciel-picker-trigger title={tr("song.addToPlaylist")} aria-label={tr("song.addToPlaylistAria", { title: s.title })} aria-haspopup="dialog" aria-expanded={picker?.folder === s.folder} onClick={(e) => openPicker(e, s)}>＋</button>
-          <button type="button" className={favs.has(s.folder) ? "cm-fav on cm-fav-btn" : "cm-fav cm-fav-btn"} title={favs.has(s.folder) ? tr("song.unlike") : tr("song.like")} aria-label={favs.has(s.folder) ? tr("song.unlikeAria", { title: s.title }) : tr("song.likeAria", { title: s.title })} aria-pressed={favs.has(s.folder)} onClick={() => toggleFavorite(s.folder)}>{favs.has(s.folder) ? "★" : "☆"}</button>
+          <button type="button" className="cm-fav cm-fav-btn" data-ciel-picker-trigger title={tr("song.addToPlaylist")} aria-label={tr("song.addToPlaylistAria", { title: s.title })} aria-haspopup="dialog" aria-expanded={picker?.key === key} onClick={(e) => openPicker(e, s)}>＋</button>
+          <button type="button" className={favs.has(key) ? "cm-fav on cm-fav-btn" : "cm-fav cm-fav-btn"} title={favs.has(key) ? tr("song.unlike") : tr("song.like")} aria-label={favs.has(key) ? tr("song.unlikeAria", { title: s.title }) : tr("song.likeAria", { title: s.title })} aria-pressed={favs.has(key)} onClick={() => toggleFavorite(key)}>{favs.has(key) ? "★" : "☆"}</button>
         </div>
         <div className={showDiffs ? "cm-diffs" : "cm-diffs hidden"}>
           {s.diffs.map((d) => (
-            <button key={d.file} className={selected?.folder === s.folder && selected.diff?.file === d.file ? "cm-diff sel" : "cm-diff"} onClick={() => play(s, d)}>
+            <button key={d.file} className={isSelectedSet(s) && selected?.diff?.file === d.file ? "cm-diff sel" : "cm-diff"} onClick={() => play(s, d)}>
               <Cover set={s} size={24} src={d.bg ?? s.cover} />
               <span className="cm-title">{d.name}</span>
               <span className="cm-badge">{d.keys}K</span>
@@ -577,6 +642,8 @@ export default function App() {
     const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!el?.isContentEditable;
     if (paletteOpen) { setPaletteOpen(false); return; }
     if (picker) { setPicker(null); return; }
+    if (renaming) { setRenaming(null); return; }
+    if (confirmDeleteId) { setConfirmDeleteId(null); return; }
     if (el instanceof HTMLInputElement && el.type === "range") {
       event.preventDefault();
       el.blur();
@@ -624,7 +691,7 @@ export default function App() {
   };
 
   /* ------------------------- 曲库主界面键盘 / 命令面板 ------------------------- */
-  const currentLibrarySet = selected ? index.byFolder.get(selected.folder) ?? null : null;
+  const currentLibrarySet = selected ? (selected.key ? setByKey.get(selected.key) ?? null : index.byFolder.get(selected.folder) ?? null) : null;
   const focusLibrarySearch = () => {
     if (view === "liked") {
       setView("packs");
@@ -652,12 +719,15 @@ export default function App() {
   };
   const moveLibrarySelection = (delta: number): boolean => {
     if (view !== "packs" || visible.length === 0) return false;
-    const current = selected ? visible.findIndex((s) => s.folder === selected.folder) : -1;
+    const current = selected
+      ? visible.findIndex((s) => (selected.key ? setKey(s) === selected.key : s.folder === selected.folder))
+      : -1;
     const nextIndex = current < 0 ? (delta > 0 ? 0 : visible.length - 1) : Math.min(visible.length - 1, Math.max(0, current + delta));
     const target = visible[nextIndex];
     if (!target) return false;
-    if (selected?.folder === target.folder && selected.diff === undefined) return true;
-    setSelected({ folder: target.folder });
+    const targetKey = setKey(target);
+    if (selected?.key === targetKey && selected.diff === undefined) return true;
+    setSelected({ folder: target.folder, key: targetKey });
     if (layout === "grid") {
       if (nextIndex + 1 > gridShown) setGridShown(Math.max(GRID_PAGE, nextIndex + 1));
       window.requestAnimationFrame(() => {
@@ -671,7 +741,7 @@ export default function App() {
     return true;
   };
   const enterEditorFromLibrary = () => {
-    if (playingSet) setSelected({ folder: playingSet.folder, diff: playingDiff });
+    if (playingSet) setSelected({ folder: playingSet.folder, diff: playingDiff, key: setKey(playingSet) });
     else if (!currentLibrarySet) return;
     media.enterEditor();
     setScene("editor");
@@ -776,14 +846,56 @@ export default function App() {
           onExit={() => { setSettingsOpen(false); setScene("library"); }}
           set={activeSet}
           diff={selected?.diff ?? null}
+          legacyRateDraftsAllowed={!activeSet || sets.filter((s) => s.folder === activeSet.folder).length <= 1}
           onSelectDiff={(d) => setSelected((prev) => (prev ? { ...prev, diff: d } : prev))}
           onOpenSettings={() => setSettingsOpen(true)}
           settingsSlot={settingsOpen ? <SettingsPage embedded onBack={() => setSettingsOpen(false)} backLabel={tr("editor.backToEditor")} /> : null}
-          onSaveSet={async (saved, activeFile, writes) => {
-            // 桌面端编辑曲库原谱：直接把改后的 .osu 写回源曲目文件夹并被扫描缓存接住，不再复制成隐藏的本地项目。
-            const source = activeSet && remoteSetsRef.current.find((item) => item.folder === activeSet.folder);
-            if (isDesktop() && source) {
-              let written = false;
+          onSaveSet={async (saved, activeFile, writes, base) => {
+            // 保存前核验目标：来源必须是 library、指纹等于当前曲库根、扫描结果里存在同一身份；
+            // 否则（本地项目、来源不明、换过曲库根）不原地写回，改为另存本地副本。
+            let currentLibraryId = libraryIdRef.current;
+            if (isDesktop() && activeSet) {
+              try {
+                const info = await loadLibraryInfo();
+                const liveId = hashLibraryRoot(info.root ?? "");
+                if (liveId) currentLibraryId = liveId;
+              } catch { /* 拿不到当前根时沿用最近扫描的指纹；仍不匹配就不写回 */ }
+            }
+            const target = isDesktop() ? resolveWriteBackTarget(activeSet, currentLibraryId, remoteSetsRef.current) : null;
+            if (target) {
+              const source = target;
+              const targetKey = setKey(target);
+              const originalFiles = new Set((activeSet?.diffs ?? []).map((d) => d.file));
+              // 新建 Rate 文件不覆盖磁盘上已有文件：先探测同名是否已存在，撞名就换新名并同步 saved/activeFile/writes；
+              // 后端 exclusive 校验再兜底一次（竞态下目标已存在则整批拒绝，编辑器保留草稿可重试）。
+              const usedNames = new Set<string>();
+              const keepName = (name: string) => usedNames.add(name.toLowerCase());
+              for (const f of originalFiles) keepName(f);
+              for (const w of writes) keepName(w.file);
+              let renameSeq = 0;
+              const existsInLibrary = async (file: string): Promise<boolean> => {
+                try { const text = await loadLibraryChart(source.folder, file); return typeof text === "string"; } catch { return false; }
+              };
+              const freshName = async (): Promise<string> => {
+                for (;;) {
+                  const gen = makeRateFileName(usedNames, renameSeq, Date.now());
+                  renameSeq = gen.seq;
+                  keepName(gen.file);
+                  if (!(await existsInLibrary(gen.file))) return gen.file;
+                }
+              };
+              const rename = new Map<string, string>();
+              for (const w of writes) {
+                if (originalFiles.has(w.file)) continue;
+                if (isTargetOsuFile(w.file) && !(await existsInLibrary(w.file))) continue;
+                rename.set(w.file, await freshName());
+              }
+              const finalWrites = writes.map((w) => ({ ...w, file: rename.get(w.file) ?? w.file }));
+              const savedSet: SongSet = rename.size
+                ? { ...saved, diffs: saved.diffs.map((d) => (rename.has(d.file) ? { ...d, file: rename.get(d.file) as string } : d)) }
+                : saved;
+              const finalActiveFile = rename.get(activeFile) ?? activeFile;
+              if (!base || base.folder !== source.folder || hashLibraryRoot(base.root) !== currentLibraryId) throw new Error("external-change");
               const assets: LibraryAssetWrite[] = [];
               if (saved.cover?.startsWith("data:") && saved.design?.bgName) {
                 assets.push({ folder: source.folder, name: saved.design.bgName, dataUrl: saved.cover });
@@ -794,20 +906,18 @@ export default function App() {
               if (saved.design?.video?.startsWith("data:") && saved.design.videoName) {
                 assets.push({ folder: source.folder, name: saved.design.videoName, dataUrl: saved.design.video });
               }
-              try {
-                await writeLibraryAssets(assets);
-                await writeLibraryCharts(writes.map((w) => ({ folder: source.folder, file: w.file, text: w.text })));
-                written = true;
-              } catch { written = false; }
-              if (!written) return false;
-              const savedSource: SongSet = { ...saved, folder: source.folder };
+              await saveLibraryProject(base, finalWrites.map((w) => ({
+                folder: source.folder, file: w.file, text: w.text, exclusive: !originalFiles.has(w.file),
+              })), assets);
+              // 写回后的集合保持 library 来源身份（fingerprint 不变），扫描刷新后身份键仍一致。
+              const savedSource: SongSet = { ...savedSet, folder: source.folder, source: source.source };
               // 先让编辑器自己完成退出和清理，再更新曲库状态，避免保存途中替换 EditorShell 的 set 触发重新加载。
               window.setTimeout(() => {
-                const updatedRemote = remoteSetsRef.current.map((item) => item.folder === source.folder ? savedSource : item);
+                const updatedRemote = remoteSetsRef.current.map((item) => setKey(item) === targetKey ? savedSource : item);
                 remoteSetsRef.current = updatedRemote;
                 setRemoteSets(updatedRemote);
-                setSelected({ folder: source.folder, diff: savedSource.diffs.find((d) => d.file === activeFile) ?? savedSource.diffs[0] });
-                const updatedEdits = rememberEdit(recentEditsRef.current, source.folder);
+                setSelected({ folder: source.folder, diff: savedSource.diffs.find((d) => d.file === finalActiveFile) ?? savedSource.diffs[0], key: targetKey });
+                const updatedEdits = rememberEdit(recentEditsRef.current, targetKey);
                 recentEditsRef.current = updatedEdits;
                 saveRecentEdits(updatedEdits);
                 setRecentEdits(updatedEdits);
@@ -815,17 +925,20 @@ export default function App() {
               }, 0);
               return true;
             }
-            const next = [saved, ...localSetsRef.current];
+            // 本地项目 / 另存副本：来源固定为 local，绝不带 library 来源写进 projects.json。
+            const localSaved: SongSet = { ...saved, source: { kind: "local" } };
+            const localKey = setKey(localSaved);
+            const next = [localSaved, ...localSetsRef.current];
             // 显式保存不受本地自动保存开关影响：等索引与本次全部难度/资源事务式落盘，成败由外壳回报给编辑器决定是否退出。
             let ok = false;
             try { ok = await commitLocalProjects(next, writes); } catch { ok = false; }
             if (!ok) return false;
             localSetsRef.current = next;
             setLocalSets(next);
-            setSelected({ folder: saved.folder, diff: saved.diffs.find((d) => d.file === activeFile) ?? saved.diffs[0] });
+            setSelected({ folder: localSaved.folder, diff: localSaved.diffs.find((d) => d.file === activeFile) ?? localSaved.diffs[0], key: localKey });
             // “最近编辑”= 在这个 App 的编辑器里保存过的谱面（记保存时间，不依赖文件 mtime）。
             // 持久化写在 React updater 之外，避免 StrictMode/重放导致重复副作用。
-            const updatedEdits = rememberEdit(recentEditsRef.current, saved.folder);
+            const updatedEdits = rememberEdit(recentEditsRef.current, localKey);
             recentEditsRef.current = updatedEdits;
             saveRecentEdits(updatedEdits);
             setRecentEdits(updatedEdits);
@@ -849,7 +962,7 @@ export default function App() {
           <div className="cm-side-group">
             <div className="cm-group-label">{tr("nav.library")}</div>
             <button className={!mappingOpen && !favOnly && view !== "queue" && view !== "liked" ? "cm-nav on" : "cm-nav"} onClick={showAllSongs}><span>▦</span>{tr("nav.allSongs")}<span className="cm-count">{sets.length}</span></button>
-            <button className={!mappingOpen && view === "liked" ? "cm-nav on" : "cm-nav"} onClick={openLiked}><span>♡</span>{tr("nav.liked")}<span className="cm-count">{favs.size}</span></button>
+<button className={!mappingOpen && view === "liked" ? "cm-nav on" : "cm-nav"} onClick={openLiked}><span>♡</span>{tr("nav.liked")}<span className="cm-count">{likedCount}</span></button>
             <button className={mappingOpen ? "cm-nav on" : "cm-nav"} onClick={openProjects}><span>＋</span>{tr("nav.projects")}</button>
           </div>
           <div className="cm-side-foot">
@@ -873,7 +986,7 @@ export default function App() {
           <div className="cm-side-group">
             <div className="cm-group-label">{tr("nav.library")}</div>
             <button className={!mappingOpen && !favOnly && view !== "queue" && view !== "liked" ? "cm-nav on" : "cm-nav"} onClick={showAllSongs}><span>▦</span>{tr("nav.allSongs")}<span className="cm-count">{sets.length}</span></button>
-            <button className={!mappingOpen && view === "liked" ? "cm-nav on" : "cm-nav"} onClick={openLiked}><span>♡</span>{tr("nav.liked")}<span className="cm-count">{favs.size}</span></button>
+<button className={!mappingOpen && view === "liked" ? "cm-nav on" : "cm-nav"} onClick={openLiked}><span>♡</span>{tr("nav.liked")}<span className="cm-count">{likedCount}</span></button>
             <button className={mappingOpen ? "cm-nav on" : "cm-nav"} onClick={openProjects}><span>＋</span>{tr("nav.projects")}</button>
           </div>
           <div className="cm-side-foot">
@@ -951,7 +1064,7 @@ export default function App() {
             {view === "queue" ? (
               recentRows.length === 0 ? <div className="cm-empty">{tr("queue.empty")}</div> : recentRows.map(({ key, set: qs, diff }) => {
                 return (
-                <button key={key} className={selected?.folder === qs.folder && (selected?.diff?.file ?? undefined) === (diff?.file ?? undefined) ? "cm-row sel" : "cm-row"} onClick={() => play(qs, diff)}>
+                <button key={key} className={isSelectedSet(qs) && (selected?.diff?.file ?? undefined) === (diff?.file ?? undefined) ? "cm-row sel" : "cm-row"} onClick={() => play(qs, diff)}>
                   <Cover set={qs} size={38} src={diff?.bg ?? qs.cover} />
                   <span className="cm-title-cell"><span className="cm-title">{qs.title}{diff ? " · " + diff.name : ""}</span><span className="cm-sub">{qs.artist} · {qs.creator}</span></span>
                   <span className="cm-col">{tr("song.difficultyCount", { count: qs.diffs.length })}</span>
@@ -960,7 +1073,7 @@ export default function App() {
             ) : view === "playlist" ? (
               (() => {
                 const pl = playlists.find((x) => x.id === activePlaylist);
-                const list = (pl?.folders ?? []).map((f) => index.byFolder.get(f)).filter((x): x is SongSet => !!x);
+                const list = (pl?.folders ?? []).map((f) => setByKey.get(f)).filter((x): x is SongSet => !!x);
                 if (!pl) return (
                   <div className="cm-playlist-detail">
                     <div className="cm-playlists-head"><button type="button" className="cm-newpl" onClick={() => setView("songs")}>{tr("playlist.back")}</button><span className="cm-sub">{tr("playlist.missingShort")}</span></div>
@@ -999,11 +1112,11 @@ export default function App() {
                       )}
                     </div>
                     {list.length === 0 ? <div className="cm-empty">{tr("playlist.emptyDetail")}</div> : list.map((ps) => (
-                      <div key={ps.folder} className="cm-set">
-                        <div className={selected?.folder === ps.folder ? "cm-row sel" : "cm-row"} onClick={() => play(ps)}>
+                      <div key={setKey(ps)} className="cm-set">
+                        <div className={isSelectedSet(ps) ? "cm-row sel" : "cm-row"} onClick={() => play(ps)}>
                           <Cover set={ps} size={42} />
                           <span className="cm-title-cell"><span className="cm-title">{ps.title}</span><span className="cm-sub">{ps.artist} · {ps.creator}</span></span>
-                          <button type="button" className="cm-fav" title={tr("playlist.remove")} aria-label={tr("playlist.removeAria", { title: ps.title })} onClick={(e) => { e.stopPropagation(); mutatePlaylists((prev) => removeFolderFromPlaylist(prev, pl.id, ps.folder)); }}>✕</button>
+                          <button type="button" className="cm-fav" title={tr("playlist.remove")} aria-label={tr("playlist.removeAria", { title: ps.title })} onClick={(e) => { e.stopPropagation(); mutatePlaylists((prev) => removeFolderFromPlaylist(prev, pl.id, setKey(ps))); }}>✕</button>
                         </div>
                       </div>
                     ))}
@@ -1011,8 +1124,8 @@ export default function App() {
                 );
               })()
             ) : view === "liked" ? (
-              (() => { const liked = sets.filter((x) => favs.has(x.folder)); return liked.length ? liked.map((ls) => (
-                <button key={ls.folder} className={selected?.folder === ls.folder ? "cm-row sel" : "cm-row"} onClick={() => play(ls)}>
+              (() => { const liked = sets.filter((x) => favs.has(setKey(x))); return liked.length ? liked.map((ls) => (
+                <button key={setKey(ls)} className={isSelectedSet(ls) ? "cm-row sel" : "cm-row"} onClick={() => play(ls)}>
                   <Cover set={ls} size={40} />
                   <span className="cm-title-cell"><span className="cm-title">{ls.title}</span><span className="cm-sub">{ls.artist} · {ls.creator}</span></span>
                   <span className="cm-col">{tr("song.difficultyCount", { count: ls.diffs.length })}</span>
@@ -1026,7 +1139,7 @@ export default function App() {
                 </div>
                 <button type="button" className="cm-pl-card cm-pl-liked" onClick={openLiked}>
                   <div className="cm-pl-cover">♡</div>
-                  <div className="cm-pl-copy"><span className="cm-title">{tr("liked.title")}</span><span className="cm-sub">{tr("liked.subtitle", { count: favs.size })}</span></div>
+                  <div className="cm-pl-copy"><span className="cm-title">{tr("liked.title")}</span><span className="cm-sub">{tr("liked.subtitle", { count: likedCount })}</span></div>
                 </button>
                 {playlists.length === 0 ? (
                   <div className="cm-empty">{tr("playlist.emptyList")}</div>
@@ -1072,7 +1185,7 @@ export default function App() {
               visible.length ? (
                 <div className="cm-albums">
                   {visible.map((s) => (
-                    <button key={s.folder} className={selected?.folder === s.folder ? "cm-album sel" : "cm-album"} onClick={() => play(s)}>
+                    <button key={setKey(s)} className={isSelectedSet(s) ? "cm-album sel" : "cm-album"} onClick={() => play(s)}>
                       <Cover set={s} size={168} />
                       <span className="cm-album-title">{s.title}</span>
                       <span className="cm-sub">{s.artist}</span>
@@ -1087,7 +1200,7 @@ export default function App() {
                       <section key={artist} className="cm-artist">
                         <div className="cm-artist-head"><span>{artist}</span><span className="cm-muted">{tr("artists.albumCount", { count: list.length })}</span></div>
                         {list.map((s) => (
-                          <button key={s.folder} className={selected?.folder === s.folder ? "cm-row sel" : "cm-row"} onClick={() => play(s)}>
+                          <button key={setKey(s)} className={isSelectedSet(s) ? "cm-row sel" : "cm-row"} onClick={() => play(s)}>
                             <Cover set={s} size={38} />
                             <span className="cm-title-cell"><span className="cm-title">{s.title}</span><span className="cm-sub">{s.creator} · {tr("song.difficultyCount", { count: s.diffs.length })}</span></span>
                             <span className="cm-col">{[...new Set(s.diffs.map((d) => d.keys + "K"))].join(" / ")}</span>
@@ -1099,7 +1212,7 @@ export default function App() {
                 ) : <div className="cm-empty">{tr("library.emptyFiltered")}</div>
             ) : view === "diffs" ? (
               visible.flatMap((s) => s.diffs.filter((d) => !keyFilter || d.keys === keyFilter).map((d) => (
-                <button key={s.folder + d.file} className={selected?.folder === s.folder && selected.diff?.file === d.file ? "cm-row sel" : "cm-row"} onClick={() => play(s, d)}>
+                <button key={setKey(s) + "::" + d.file} className={isSelectedSet(s) && selected?.diff?.file === d.file ? "cm-row sel" : "cm-row"} onClick={() => play(s, d)}>
                   <Cover set={s} size={38} />
                   <span className="cm-title-cell"><span className="cm-title">{d.name}</span><span className="cm-sub">{s.title} — {s.artist}</span></span>
                   <span className="cm-col">{d.keys}K</span>
@@ -1155,7 +1268,7 @@ export default function App() {
 
       {picker && (
         <PlaylistPicker
-          folder={picker.folder}
+          folder={picker.key}
           title={picker.title}
           anchor={{ left: picker.left, top: picker.top }}
           playlists={playlists}

@@ -5,7 +5,6 @@ import type { prepareNotePaste } from "../lib/editorClipboard";
 import { type LaneColourScheme } from "../lib/laneColours";
 import type { Waveform } from "../hooks/useWaveform";
 import { type AudioSeekSignal, type AudioSeekTransition } from "../lib/audioSeek";
-import type { EditorViewportChannel } from "../lib/editorViewport";
 import { type DifficultyClip, type NoteClip } from "../state/clipboardStore";
 import type { EditorTool } from "../lib/placementTool";
 
@@ -101,8 +100,6 @@ export type ManiaEditorProps = {
   playfieldBoundsRef?: {
     current: { left: number; width: number; hitY: number; height: number } | null;
   };
-  /** 每帧广播可视时间范围，给总览条使用。 */
-  viewportChannel?: EditorViewportChannel;
   waveformOverlay?: Waveform | null;
   onToggleWaveformOverlay?: () => void;
 

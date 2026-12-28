@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { translateApp, useAppLanguage } from "./i18n";
 import { filterLibraryCommands, type LibraryCommand } from "./libraryCommands";
+import { composing } from "../shared/keyboardScope";
 
 export default function LibraryPalette({ commands, onClose }: { commands: readonly LibraryCommand[]; onClose: () => void }) {
   const lang = useAppLanguage();
@@ -32,7 +33,7 @@ export default function LibraryPalette({ commands, onClose }: { commands: readon
     cmd.run();
   };
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (composing(event.nativeEvent)) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
       event.stopPropagation();
@@ -89,6 +90,7 @@ export default function LibraryPalette({ commands, onClose }: { commands: readon
                 data-palette-active={isActive ? "true" : "false"}
                 className={isActive ? "cm-palette-row on" : "cm-palette-row"}
                 onMouseEnter={() => setActive(index)}
+                onFocus={() => setActive(index)}
                 onClick={() => runCommand(cmd)}
               >
                 <span className="cm-palette-row-title">{cmd.title}</span>

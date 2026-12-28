@@ -61,7 +61,7 @@ export default function ShortcutsSection({ settings, update }: SectionProps) {
       event.stopImmediatePropagation();
       if (event.repeat || isModifierCode(event.code)) return;
       if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !event.code || event.code === "Unidentified"
-        || (capturing.kind === "editor" && (event.code === "KeyQ" || (event.code === "KeyE" && capturing.action !== "finishAdd")))) {
+        || (capturing.kind === "editor" && (event.code.startsWith("Arrow") || event.code === "KeyQ" || (event.code === "KeyE" && capturing.action !== "finishAdd")))) {
         setRejected(true);
         return;
       }

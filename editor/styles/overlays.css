@@ -1,4 +1,4 @@
-/* Floating editor plates: PP counter and map overview (solid bg-ink-800 + hairline, like dialogs). */
+/* Floating editor plates: PP counter (solid bg-ink-800 + hairline, like dialogs). */
 .ce-pp-counter {
   position: absolute;
   left: 10px;
@@ -39,7 +39,17 @@
   padding: 4px 8px;
   border-radius: 12px;
   border: 1px solid var(--ce-line-soft);
-  background: rgb(var(--ce-ink-800));
+}
+.ce-transport, .ce-pp-chip, .ce-timeline-panel {
+  /* The wallpaper is already blurred. Let its colours through without another filter. */
+  background: color-mix(in srgb, var(--ce-glass) 45%, var(--ce-surface));
+  border-color: var(--ce-line-soft);
+  box-shadow: var(--ce-panel-edge);
+}
+.ce-timeline-panel { background: color-mix(in srgb, var(--ce-glass) 32%, var(--ce-surface)); }
+.ce-skill-fold[data-folded="true"] [data-skill-bars] {
+  opacity: 0;
+  pointer-events: none;
 }
 .ce-pp-value-chip {
   pointer-events: none;
@@ -49,7 +59,10 @@
   padding: 4px 12px;
 }
 .ce-pp-label { font-size: 11px; font-weight: 600; color: #94a3b8; }
-.ce-pp-rates { display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: rgb(0 0 0 / 25%); }
+.ce-pp-rates { display: flex; gap: 2px; padding: 2px; border-radius: 8px; }
+.ce-pp-rates, .ce-placement, .ce-transport .ui-input {
+  background-color: rgb(255 255 255 / 6%);
+}
 .ce-pp-rate {
   height: 24px;
   padding: 0 8px;
@@ -64,75 +77,25 @@
 .ce-pp-rate:hover { background: rgb(255 255 255 / 6%); color: #e2e8f0; }
 .ce-pp-rate:disabled { cursor: not-allowed; opacity: 0.4; }
 .ce-pp-rate:disabled:hover { background: transparent; color: inherit; }
-.ce-pp-rate.is-on { background: rgb(var(--ce-ink-500)); color: #f8fafc; }
+.ce-pp-rate.is-on { background: color-mix(in srgb, rgb(var(--ce-accent-rgb)) 35%, rgb(var(--ce-ink-700))); color: #f8fafc; }
 .ce-pp-rate.is-slow { background: rgb(var(--ce-accent-rgb)); color: rgb(var(--ce-accent-on-rgb)); }
 .ce-pp-value-row { display: flex; align-items: baseline; justify-content: flex-end; gap: 4px; }
 .ce-pp-number { font-family: var(--ce-font-display); font-size: 18px; font-weight: 700; line-height: 1; color: #f8fafc; font-variant-numeric: tabular-nums; }
 .ce-pp-unit { font-size: 11px; font-weight: 600; color: #94a3b8; }
 .ce-pp-caption { margin-top: 2px; font-size: 10px; line-height: 1; color: #a6b1c7; }
 
-.ce-map-overview {
-  position: absolute;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  border-radius: 12px;
-  border: 1px solid var(--ce-line);
-  background: rgb(var(--ce-ink-800));
-  box-shadow: var(--ce-shadow-float);
-}
-.ce-map-overview-head {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 8px;
-  font-size: 10.5px;
-  color: #94a3b8;
-  cursor: move;
-  user-select: none;
-  touch-action: none;
-}
-.ce-map-overview-title { font-weight: 500; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ce-map-overview-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.ce-map-overview-time { font-variant-numeric: tabular-nums; color: #64748b; }
-.ce-map-overview-close {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  color: #64748b;
-  background: transparent;
-}
-.ce-map-overview-close:hover { background: rgb(255 255 255 / 8%); color: #e2e8f0; }
-.ce-map-overview-canvas { display: block; width: 100%; flex: 1 1 auto; min-height: 0; cursor: pointer; touch-action: none; }
-.ce-map-overview-resize {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 12px;
-  height: 12px;
-  color: #64748b;
-  cursor: nwse-resize;
-  touch-action: none;
-}
-.ce-map-overview-resize svg { width: 100%; height: 100%; display: block; }
-
 /* Keep each control group intact when the transport wraps. */
 .ce-chart-zoom {
   padding-left: 12px;
   border-left: 1px solid var(--ce-line-soft);
 }
-.ce-chart-zoom input[type="range"] { accent-color: #b5bfd2; }
+.ce-chart-zoom input[type="range"] { accent-color: color-mix(in srgb, var(--ce-accent) 40%, #b5bfd2); }
 .ce-placement {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
   position: relative;
   isolation: isolate;
   padding: 2px;
-  background: rgb(0 0 0 / .26);
   border-radius: 8px;
 }
 .ce-placement::before {
@@ -140,11 +103,15 @@
   position: absolute;
   inset: 2px 50% 2px 2px;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--ciel-accent, #7c93e8) 35%, #202330);
+  background: color-mix(in srgb, rgb(var(--ce-accent-rgb)) 35%, rgb(var(--ce-ink-700)));
   z-index: -1;
 }
 .ce-placement[data-free="true"]::before { transform: translateX(100%); }
 .ce-placement button {
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
+  line-height: 1.25;
   font-size: 12px;
   padding: 0 9px;
   height: 26px;
@@ -155,21 +122,18 @@
 .ce-transport button:focus-visible { outline: 2px solid var(--ciel-accent, #7c93e8); outline-offset: 1px; }
 .ce-grid-label { display: grid; }
 .ce-grid-label > span { grid-area: 1 / 1; }
-.ce-placement button:has(.ce-active-step) { line-height: 13px; }
-.ce-active-step {
-  display: block;
-  width: 0;
-  min-width: 100%;
-  text-align: center;
-  font-size: 10px;
-  line-height: 11px;
-  color: #c3d1ff;
-  font-variant-numeric: tabular-nums;
-}
 @media (prefers-reduced-motion: no-preference) {
+  .ce-skill-fold { transition: height 190ms cubic-bezier(.2,.75,.25,1); }
+  .ce-skill-fold [data-skill-bars] { transition: opacity 145ms ease-out 35ms; }
+  .ce-skill-fold[data-folded="true"] [data-skill-bars] { transition: opacity 95ms ease-in; }
+  .ce-placement button { transition: color 130ms ease; }
+  .ce-transport > button:enabled:hover { transform: scale(1.04); }
   .ce-placement::before { transition: transform 150ms ease-out; }
   .ce-transport > button, .ce-pp-rate { transition: transform 110ms ease, background-color 130ms ease; }
-  .ce-transport > button:active, .ce-pp-rate:enabled:active { transform: scale(.94); }
+  .ce-transport > button:enabled:active, .ce-pp-rate:enabled:active { transform: scale(.96); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ce-skill-fold *, .ce-transport *, .ce-pp-chip * { transition: none !important; }
 }
 
 .ce-transport-row > :first-child { container-type: inline-size; }
@@ -184,3 +148,13 @@
   outline-offset: 2px;
   border-radius: 8px;
 }
+.ce-skill-fold button { flex-shrink: 0; }
+.ce-skill-legend:not([hidden]) {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.ce-skill-legend > span { flex-shrink: 0; }

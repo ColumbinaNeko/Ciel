@@ -33,7 +33,6 @@ type EditorKeyBindingsArgs = {
   markDirty: () => void;
   mirrorSelection: () => void;
   moveDragRef: MutableRefObject<MoveDragState | null>;
-  nudgeSelection: (dir: "earlier" | "later" | "left" | "right") => void;
   openPatternImage: () => void;
   pasteFromKeyboard: () => void;
   /** 上一次实际用的放置工具（Note/Hold），Q 退出选择后回到它。 */
@@ -74,7 +73,6 @@ export function useEditorKeys({
   markDirty,
   mirrorSelection,
   moveDragRef,
-  nudgeSelection,
   openPatternImage,
   pasteFromKeyboard,
   placementToolRef,
@@ -186,19 +184,6 @@ export function useEditorKeys({
       if (halve || matchesBind(event.code, binds.scaleDouble)) {
         event.preventDefault();
         scaleSelection(halve ? 0.5 : 2);
-        return true;
-      }
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        event.preventDefault();
-        nudgeSelection(event.key === "ArrowLeft" ? "left" : "right");
-        return true;
-      }
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-        event.preventDefault();
-        // 方向键跟屏幕走：下滚时向上就是往更晚；上滚时反过来。
-        const pressedUp = event.key === "ArrowUp";
-        const moveLater = pressedUp !== Boolean(propsRef.current.upscroll);
-        nudgeSelection(moveLater ? "later" : "earlier");
         return true;
       }
       return false;
@@ -383,7 +368,6 @@ export function useEditorKeys({
     reverseSelection,
     scaleSelection,
     shuffleSelection,
-    nudgeSelection,
     openPatternImage,
   ]);
 }

@@ -1,7 +1,7 @@
 /** 合谱（谱包）：只选 .osu，音频/背景从曲库里自动按内容匹配；两块画布 = 添加列表 + 谱包元信息。 */
 import { useState } from "react";
 import type { SongSet } from "../../app/contracts/model";
-import { loadChart, assetUrl } from "../../app/capabilities";
+import { loadChartFor, assetUrl } from "../../app/capabilities";
 import { useAppLanguage, translateApp, type AppMessageKey } from "../../app/i18n";
 import "./mergePack.css";
 
@@ -47,7 +47,7 @@ export function MergePackPanel({ sets = [], onCreate }: { sets?: readonly SongSe
     for (const s of sets) {
       for (const d of s.diffs) {
         try {
-          if (normalize(await loadChart(s.folder, d.file)) !== target) continue;
+        if (normalize(await loadChartFor(s.source, s.folder, d.file)) !== target) continue;
           return { audioUrl: d.audio ?? s.audio ?? undefined, bgUrl: d.bg ?? s.cover ?? undefined };
         } catch { /* 读不到就继续找 */ }
       }

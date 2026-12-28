@@ -146,7 +146,7 @@ export function TransportBar({
     : (playing ? t("transport.pause") : t("transport.play")) + (playKey ? " (" + playKey + ")" : "");
 
   return (
-    <div className="ce-transport flex shrink-0 items-center gap-2.5 rounded-xl border border-white/[0.08] bg-ink-800 px-2.5 text-xs text-slate-400">
+    <div className="ce-transport flex shrink-0 items-center gap-2.5 rounded-xl border border-white/[0.08] px-2.5 text-xs text-slate-400">
       <button
         type="button"
         onClick={onTogglePlay}
@@ -171,7 +171,7 @@ export function TransportBar({
           placeholder="mm:ss.ms"
           spellCheck={false}
           title={t("transport.jumpTitle")}
-          className={"h-[26px] w-40 rounded-md bg-black/30 px-2 font-mono text-xs text-slate-100 outline-none ring-1 ring-inset transition-colors " + (invalid ? "ring-rose-400/80" : "ring-accent")}
+          className={"h-[26px] w-40 rounded-md ce-tool-field px-2 font-mono text-xs text-slate-100 outline-none ring-1 ring-inset transition-colors " + (invalid ? "ring-rose-400/80" : "ring-accent")}
         />
       ) : (
         <span className="flex items-baseline gap-1.5 font-mono text-[12.5px] tabular-nums">
@@ -241,9 +241,8 @@ export function TransportBar({
           </span>
         </div>
         <div className="ce-placement" role="group" aria-label={t("transport.placement")} data-free={snapFree}>
-          <button type="button" aria-pressed={!snapFree} title={t("transport.snapHint")} onClick={() => onSnapFreeChange(false)}>
+          <button type="button" aria-pressed={!snapFree} title={snapGrid ? t("transport.snapHint") : `${t("transport.snapHint")} · 1/${snapDivisor}`} onClick={() => onSnapFreeChange(false)}>
             {t("transport.alignSnap")}
-            {!snapGrid && !snapFree && <span className="ce-active-step">1/{snapDivisor}</span>}
           </button>
           <button type="button" aria-pressed={snapFree} title={t("transport.freeHint")} onClick={() => onSnapFreeChange(true)}>
             {t("transport.freeSnap")}

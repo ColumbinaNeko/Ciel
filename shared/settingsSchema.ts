@@ -67,8 +67,8 @@ export const EDITOR_ACTION_DEFAULTS = {
   playPause: "Space",
   slowMo: "KeyS",
   zenMode: "Tab",
-  volumeUp: "ArrowUp",
-  volumeDown: "ArrowDown",
+  volumeUp: "F10",
+  volumeDown: "F9",
   scrollSpeedDown: "Minus",
   scrollSpeedUp: "Equal",
   prevBookmark: "PageUp",
@@ -210,6 +210,7 @@ export type FixedShortcutId =
   | "toggleSelect"
   | "rightClickDelete"
   | "speedSpan"
+  | "arrowSeek"
   | "wheelStep"
   | "clickTimeline"
   | "timelineWheel"
@@ -249,6 +250,7 @@ export const FIXED_SHORTCUTS: readonly FixedShortcut[] = [
   { id: "rightClickDelete", group: "playfield", gesture: true },
 
   { id: "speedSpan", group: "timeline", keys: ["Shift", "-", "+"] },
+  { id: "arrowSeek", group: "timeline", gesture: true },
   { id: "wheelStep", group: "timeline", gesture: true },
   { id: "clickTimeline", group: "timeline", gesture: true },
   { id: "timelineWheel", group: "timeline", gesture: true },
@@ -365,7 +367,6 @@ export type CielSettings = {
   showTimelineWaveform: boolean;
   simplifyBottomTimeline: boolean;
   showSkillsetGraph: boolean;
-  showMapOverview: boolean;
   showPpCounter: boolean;
   showPatternTools: boolean;
   colourblindLanes: boolean;
@@ -433,7 +434,6 @@ export const DEFAULT_CIEL_SETTINGS: CielSettings = {
   showTimelineWaveform: true,
   simplifyBottomTimeline: false,
   showSkillsetGraph: true,
-  showMapOverview: false,
   showPpCounter: true,
   showPatternTools: true,
   colourblindLanes: false,
@@ -500,6 +500,7 @@ function normalizeKeybinds(value: unknown): EditorKeybinds {
   if (!isRecord(value)) return result;
   for (const action of EDITOR_ACTIONS) {
     const code = value[action];
+    if (typeof code === "string" && /^Arrow(Up|Down|Left|Right)$/.test(code)) continue;
     if (typeof code === "string" && code.length > 0 && code.length <= 40 && (code !== "Tab" || action === "zenMode")) result[action] = code;
   }
   return result;
@@ -556,7 +557,6 @@ export function normalizeCielSettings(input: unknown): CielSettings {
     showTimelineWaveform: flag(raw.showTimelineWaveform, d.showTimelineWaveform),
     simplifyBottomTimeline: flag(raw.simplifyBottomTimeline, d.simplifyBottomTimeline),
     showSkillsetGraph: flag(raw.showSkillsetGraph, d.showSkillsetGraph),
-    showMapOverview: flag(raw.showMapOverview, d.showMapOverview),
     showPpCounter: flag(raw.showPpCounter, d.showPpCounter),
     showPatternTools: flag(raw.showPatternTools, d.showPatternTools),
     colourblindLanes: flag(raw.colourblindLanes, d.colourblindLanes),

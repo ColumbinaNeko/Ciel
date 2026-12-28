@@ -4,7 +4,6 @@ export const STORAGE_KEYS = {
   localCharts: "ciel.localCharts.v1",
   presets: "ciel.presets.v1",
   setupRailOpen: "ciel.editor.setupRailOpen",
-  mapOverviewRect: "ciel.editor.mapOverview.v1",
   placementTool: "ciel-editor:placement-tool",
   skillsetCollapsed: "ciel.editor.skillsetCollapsed.v1",
   language: "ciel.language.v1",

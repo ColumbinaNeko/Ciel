@@ -1,7 +1,7 @@
 /** 马拉松：选择 .osu（可多选，一次一个也行），音频/封面自动从曲库按内容匹配；左侧只列曲目，不改难度名。 */
 import { useState } from "react";
 import type { SongSet } from "../../app/contracts/model";
-import { loadChart } from "../../app/capabilities";
+import { loadChartFor } from "../../app/capabilities";
 import { useAppLanguage, translateApp, type AppMessageKey } from "../../app/i18n";
 import "./mergePack.css";
 
@@ -29,7 +29,7 @@ export function MarathonPanel({ sets = [], onCreate }: { sets?: readonly SongSet
     for (const s of sets) {
       for (const d of s.diffs) {
         try {
-          if (normalize(await loadChart(s.folder, d.file)) !== target) continue;
+        if (normalize(await loadChartFor(s.source, s.folder, d.file)) !== target) continue;
           return { audioUrl: d.audio ?? s.audio ?? undefined, coverUrl: d.bg ?? s.cover ?? undefined };
         } catch { /* continue */ }
       }

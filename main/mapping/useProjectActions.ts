@@ -5,7 +5,9 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Diff, SongSet } from "../../app/contracts/model";
 import { media } from "../../media";
 import { translateApp, useAppLanguage, type AppMessageKey } from "../../app/i18n";
-import { assetUrl, loadChart } from "../../app/capabilities";
+import { assetUrl } from "../../app/capabilities";
+import { parseOsuFile } from "../library/import";
+import { setKey } from "../../app/setIdentity";
 import { concatAudio, type AudioPart } from "./audioConcat";
 import { parseOsuChart, parseSmCharts, parseQuaChart, parseMalodyChart, concatCharts, chartToOsuText } from "../../shared/convert";
 import type { SimpleChart } from "../../shared/convert";
@@ -19,7 +21,7 @@ export type ProjectActionsDeps = {
   setLocalSets: Dispatch<SetStateAction<SongSet[]>>;
   /** 与 App 共享的最新本地项目列表；写入存储须在 React updater 之外完成。 */
   localSetsRef: { current: SongSet[] };
-  setSelected: (value: { folder: string; diff?: Diff } | null) => void;
+  setSelected: (value: { folder: string; diff?: Diff; key?: string } | null) => void;
   setMappingOpen: (value: boolean) => void;
   setScene: (value: "library" | "editor") => void;
   setNotice: (value: Notice | null) => void;
@@ -29,8 +31,10 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
   const appLang = useAppLanguage();
   const tr = useCallback((key: AppMessageKey, params?: Record<string, string | number>) => translateApp(appLang, key, params), [appLang]);
   const addSet = async (set: SongSet, texts: string[]) => {
-    const next = [set, ...localSetsRef.current];
-    const writes = set.diffs.map(({file}, i) => ({folder:set.folder, file, text:texts[i]}));
+    // 新建/导入/合谱都是本地项目，来源固定为 local（不随曲库扫描结果写回原曲库）。
+    const localSet: SongSet = { ...set, source: { kind: "local" } };
+    const next = [localSet, ...localSetsRef.current];
+    const writes = localSet.diffs.map(({file}, i) => ({folder:localSet.folder, file, text:texts[i]}));
     if (!await commitLocalProjects(next, writes)) {
       setNotice({kind:"error", text:tr("notice.importIndexFailed")});
       return false;
@@ -71,7 +75,7 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
     const text = ["osu file format v14", "", "[General]", "AudioFilename: " + audioName, "PreviewTime: -1", "Mode: 3", "", "[Metadata]", "Title:" + untitled, "Artist:", "Creator:", "Version:Normal", "", "[Difficulty]", "HPDrainRate:8", "CircleSize:4", "OverallDifficulty:8", "", "[TimingPoints]", "0,500,4,1,0,100,1,0", "", "[HitObjects]", ""].join("\n");
     const blank: SongSet = { folder, title: untitled, artist: "", creator: "", cover: null, audio: audioUrl, updated: stamp, bpm: 120, diffs: [{ file, name: "Normal", keys: 4, od: 8, hp: 8, bpm: 120, previewTimeMs: -1, audio: audioUrl, bg: null }] };
     if (!await addSet(blank, [text])) return;
-    setSelected({ folder, diff: blank.diffs[0] });
+    setSelected({ folder, diff: blank.diffs[0], key: setKey(blank) });
     setMappingOpen(false);
     media.enterEditor();
     setScene("editor");
@@ -93,7 +97,7 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
     const first = pack.entries[0];
     const set: SongSet = { folder, title: pack.title, artist: pack.artist, creator: pack.creator, cover: first.background?.dataUrl ?? null, audio: first.audio?.dataUrl ?? null, updated: Date.now(), bpm: diffs[0]?.bpm ?? null, diffs };
     if (!await addSet(set, pack.entries.map(e => e.text))) return false;
-    setSelected({ folder, diff: diffs[0] });
+    setSelected({ folder, diff: diffs[0], key: setKey(set) });
     setMappingOpen(false);
     setScene("library");
     return true;
@@ -152,7 +156,7 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
       const folder = "marathon-" + Date.now(); const file = "marathon.osu";
       const set: SongSet = { folder, title: outTitle, artist: outArtist, creator: outCreator, cover, audio: mergedAudio, updated: Date.now(), bpm: merged.bpm, diffs: [{ file, name: outName, keys: merged.keys, od: 8, hp: 8, bpm: merged.bpm, previewTimeMs: -1, audio: mergedAudio, bg: cover }] };
       if (!await addSet(set, [outText])) return;
-      setSelected({ folder, diff: set.diffs[0] }); setMappingOpen(false); media.enterEditor(); setScene("editor");
+      setSelected({ folder, diff: set.diffs[0], key: setKey(set) }); setMappingOpen(false); media.enterEditor(); setScene("editor");
       setNotice({ kind: "ok", text: mergedAudio ? tr("notice.marathonOkAudio", { count: parts.length }) : tr("notice.marathonOkChartsOnly", { count: parts.length }) });
     } catch (e) { setNotice({ kind: "error", text: tr("notice.marathonFailed", { msg: e instanceof Error ? e.message : String(e) }) }); }
   };
@@ -161,12 +165,15 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
     try {
       const ext = file.name.toLowerCase().split(".").pop() ?? "";
       const field = (text: string, key: string) => (text.match(new RegExp("^" + key + "\\s*:\\s*(.*)$", "m"))?.[1] ?? "").trim();
-      const baseName = (name: string) => (name || "").split(/[\\/]/).pop()?.toLowerCase() ?? "";
-      const openImport = (folder: string, charts: SimpleChart[], assets: { audio: (string | null)[]; bg: (string | null)[] }, cover: string | null) => {
-        const diffs: Diff[] = charts.map((c, i) => ({ file: "diff-" + i + ".osu", name: c.version || ("Imported " + (i + 1)), keys: c.keys, od: 8, hp: 8, bpm: c.bpm, previewTimeMs: -1, audio: assets.audio[i] ?? assets.audio.find(Boolean) ?? null, bg: assets.bg[i] ?? assets.bg.find(Boolean) ?? null }));
-        const first = charts[0];
-        const set: SongSet = { folder, title: first.title, artist: first.artist, creator: first.creator, cover: cover ?? diffs.find((d) => d.bg)?.bg ?? null, audio: diffs.find((d) => d.audio)?.audio ?? null, updated: Date.now(), bpm: first.bpm, diffs };
-        return set;
+      const baseNameOf = (name: string) => (name || "").split(/[\\/]/).pop()?.toLowerCase() ?? "";
+      type ImportItem = { text: string; name: string; keys: number; od: number; hp: number; bpm: number | null; title: string; artist: string; creator: string; audioUrl: string | null; bgUrl: string | null };
+      const openImport = (folder: string, items: ImportItem[], cover: string | null): SongSet => {
+        const diffs: Diff[] = items.map((it, i) => ({
+          file: "diff-" + i + ".osu", name: it.name, keys: it.keys, od: it.od, hp: it.hp, bpm: it.bpm,
+          previewTimeMs: -1, audio: it.audioUrl, bg: it.bgUrl,
+        }));
+        const first = items[0];
+        return { folder, title: first.title, artist: first.artist, creator: first.creator, cover: cover ?? diffs.find((d) => d.bg)?.bg ?? null, audio: diffs.find((d) => d.audio)?.audio ?? null, updated: Date.now(), bpm: first.bpm, diffs };
       };
       // 项目级 StepMania：一个 .sm 里多个 #NOTES 难度。
       if (ext === "sm") {
@@ -174,9 +181,10 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
         const charts = parseSmCharts(text).filter((c) => c.notes.length > 0 || c.title);
         if (!charts.length) throw new Error(tr("error.noNotes"));
         const folder = "importsm-" + Date.now();
-        const set = openImport(folder, charts, { audio: charts.map(() => null), bg: charts.map(() => null) }, null);
-        if (!await addSet(set, charts.map(c => chartToOsuText(c)))) return;
-        setSelected({ folder, diff: set.diffs[0] }); setMappingOpen(false); media.enterEditor(); setScene("editor");
+        const items: ImportItem[] = charts.map((c) => ({ text: chartToOsuText(c), name: c.version || "Imported", keys: c.keys, od: 8, hp: 8, bpm: c.bpm ?? null, title: c.title, artist: c.artist, creator: c.creator, audioUrl: null, bgUrl: null }));
+        const set = openImport(folder, items, null);
+        if (!await addSet(set, items.map((i) => i.text))) return;
+        setSelected({ folder, diff: set.diffs[0], key: setKey(set) }); setMappingOpen(false); media.enterEditor(); setScene("editor");
         setNotice({ kind: "ok", text: tr("notice.importOszOk", { file: file.name, count: charts.length }) });
         return;
       }
@@ -185,8 +193,16 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
       const { default: JSZip } = await import("jszip");
       const zip = await JSZip.loadAsync(await file.arrayBuffer());
       const allFiles = Object.values(zip.files).filter((f) => !f.dir && !f.name.startsWith("__MACOSX") && !(f.name.split("/").pop() ?? "").startsWith("."));
-      const byBase = new Map<string, (typeof allFiles)[number]>();
-      for (const f of allFiles) byBase.set((f.name.split("/").pop() ?? "").toLowerCase(), f);
+      const byPath = new Map<string, (typeof allFiles)[number]>();
+      const byBaseCount = new Map<string, { entry: (typeof allFiles)[number]; count: number }>();
+      for (const f of allFiles) {
+        byPath.set(f.name.toLowerCase(), f);
+        const b = baseNameOf(f.name);
+        const prevBase = byBaseCount.get(b);
+        byBaseCount.set(b, { entry: f, count: (prevBase?.count ?? 0) + 1 });
+      }
+      // 仅在全局唯一时才按基名回退，避免不同目录同名资源错配。
+      const uniqueByBase = (base: string) => { const hit = byBaseCount.get(base); return hit && hit.count === 1 ? hit.entry : undefined; };
       const chartEntries = allFiles.filter((f) => /\.(osu|mc|qua|yaml|yml)$/i.test(f.name));
       if (!chartEntries.length) throw new Error(tr("error.oszNoOsu"));
       const folder = "import-" + Date.now();
@@ -197,14 +213,20 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
           return "data:" + mime + ";base64," + await f.async("base64");
         } catch { return null; }
       };
-      const fallbackAudio = allFiles.find((f) => /\.(mp3|ogg|wav|flac|m4a)$/i.test(f.name));
-      const fallbackImage = allFiles.find((f) => /\.(jpe?g|png|gif|webp|bmp)$/i.test(f.name));
-      const charts: SimpleChart[] = [];
-      const audioUrls: (string | null)[] = [];
-      const bgUrls: (string | null)[] = [];
+      const audioFiles = allFiles.filter((f) => /\.(mp3|ogg|wav|flac|m4a)$/i.test(f.name));
+      const imageFiles = allFiles.filter((f) => /\.(jpe?g|png|gif|webp|bmp)$/i.test(f.name));
+      const uniqueAudio = audioFiles.length === 1 ? audioFiles[0] : undefined;
+      const uniqueImage = imageFiles.length === 1 ? imageFiles[0] : undefined;
       const assetCache = new Map<string, string | null>();
-      const readAsset = async (name: string, fallback?: (typeof allFiles)[number]): Promise<string | null> => {
-        const entry = (name ? byBase.get(baseName(name)) : undefined) ?? fallback;
+      const readAsset = async (name: string, chartEntryName: string, kind: "audio" | "image"): Promise<string | null> => {
+        const clean = name.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+        const dir = chartEntryName.includes("/") ? chartEntryName.slice(0, chartEntryName.lastIndexOf("/") + 1) : "";
+        let entry: (typeof allFiles)[number] | undefined;
+        if (clean !== "") {
+          const rel = clean.startsWith("/") ? clean.slice(1).toLowerCase() : (dir + clean).toLowerCase();
+          entry = byPath.get(rel) ?? uniqueByBase(baseNameOf(clean));
+        }
+        if (!entry) entry = kind === "audio" ? uniqueAudio : uniqueImage;
         if (!entry) return null;
         const key = entry.name;
         if (assetCache.has(key)) return assetCache.get(key) ?? null;
@@ -212,38 +234,44 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
         assetCache.set(key, url);
         return url;
       };
+      const items: ImportItem[] = [];
       for (const entry of chartEntries) {
         const lower = entry.name.toLowerCase();
         try {
           const rawText = await entry.async("string");
-          let chart: SimpleChart | null = null;
-          let audioName = ""; let bgName = "";
           if (lower.endsWith(".osu")) {
-            chart = parseOsuChart(rawText);
-            audioName = field(rawText, "AudioFilename");
-            bgName = rawText.match(/^\s*0,0,"([^"]+)"/m)?.[1]?.trim() ?? "";
-          } else if (lower.endsWith(".mc")) {
+            // 原生 .osu 按 import.ts 的校验解析（仅接受 mania；非 mania/未声明模式跳过），谱面文本原样保留，不简化重建。
+            const parsed = parseOsuFile(entry.name, rawText);
+            if (!parsed.ok) continue;
+            const d = parsed.data;
+            const audioUrl = await readAsset(d.audioName ?? "", entry.name, "audio");
+            const bgUrl = await readAsset(d.backgroundName ?? "", entry.name, "image");
+            items.push({ text: rawText, name: d.diff.name, keys: d.diff.keys, od: d.diff.od, hp: d.diff.hp, bpm: d.diff.bpm ?? null, title: d.title, artist: d.artist, creator: d.creator, audioUrl, bgUrl });
+            continue;
+          }
+          let chart: SimpleChart | null = null; let audioName = ""; let bgName = "";
+          if (lower.endsWith(".mc")) {
             chart = parseMalodyChart(rawText);
             try { const doc = JSON.parse(rawText) as { meta?: { background?: string; song?: { audio?: string; background?: string } } }; bgName = doc.meta?.song?.background ?? doc.meta?.background ?? ""; audioName = doc.meta?.song?.audio ?? ""; } catch { /* ignore */ }
-          } else {
+          } else if (lower.endsWith(".qua")) {
             chart = parseQuaChart(rawText);
-            audioName = field(rawText, "AudioFile") || field(rawText, "BackgroundFile") ? field(rawText, "AudioFile") : "";
-            const b = rawText.match(/^BackgroundFile\s*:\s*(.+)$/m)?.[1]?.trim() ?? "";
-            bgName = b;
+            audioName = field(rawText, "AudioFile");
+            bgName = rawText.match(/^BackgroundFile\s*:\s*(.+)$/m)?.[1]?.trim() ?? "";
+          } else {
+            chart = null;
           }
-          if (!chart || (!chart.notes.length && !chart.title)) continue;
-          const audioUrl = await readAsset(audioName, fallbackAudio);
-          const bgUrl = await readAsset(bgName, fallbackImage);
-          charts.push(chart); audioUrls.push(audioUrl); bgUrls.push(bgUrl);
+          if (!chart || !chart.notes.length) continue;
+          const audioUrl = await readAsset(audioName, entry.name, "audio");
+          const bgUrl = await readAsset(bgName, entry.name, "image");
+          items.push({ text: chartToOsuText(chart), name: chart.version || "Imported", keys: chart.keys, od: 8, hp: 8, bpm: chart.bpm ?? null, title: chart.title, artist: chart.artist, creator: chart.creator, audioUrl, bgUrl });
         } catch { /* skip malformed chart */ }
       }
-      if (!charts.length) throw new Error(tr("error.oszNoMania"));
-      const set = openImport(folder, charts, { audio: audioUrls, bg: bgUrls }, bgUrls.find(Boolean) ?? null);
-      if (!await addSet(set, charts.map(c => chartToOsuText(c)))) return;
-      setSelected({ folder, diff: set.diffs[0] }); setMappingOpen(false); media.enterEditor(); setScene("editor");
-      setNotice({ kind: "ok", text: tr("notice.importOszOk", { file: file.name, count: charts.length }) });
+      if (!items.length) throw new Error(tr("error.oszNoMania"));
+      const set = openImport(folder, items, items.map((it) => it.bgUrl).find(Boolean) ?? null);
+      if (!await addSet(set, items.map((it) => it.text))) return;
+      setSelected({ folder, diff: set.diffs[0], key: setKey(set) }); setMappingOpen(false); media.enterEditor(); setScene("editor");
+      setNotice({ kind: "ok", text: tr("notice.importOszOk", { file: file.name, count: items.length }) });
     } catch (e) { setNotice({ kind: "error", text: tr("notice.importFailed", { msg: e instanceof Error ? e.message : String(e) }) }); }
   };
-
   return { handleNewProject, handleCreateMergedPack, handleConcatMarathon, handleImportFormat };
 }

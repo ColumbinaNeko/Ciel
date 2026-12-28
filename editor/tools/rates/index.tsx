@@ -6,7 +6,7 @@ export const rateTool = {
   id: "rates",
   title: "Rate",
   panel: ({ open, context }: ToolPanelProps) => (
-    <RateChangerPanel open={open} difficultyName={context.difficultyName} bpm={context.bpm} onCreate={context.onCreateRate} onPreviewChange={context.onRatePreview} audioRateSupported />
+    <RateChangerPanel open={open} difficultyName={context.difficultyName} bpm={context.bpm} rateScale={context.rateScale} existingNames={context.existingNames} onCreate={context.onCreateRate} onPreviewChange={context.onRatePreview} audioRateSupported />
   ),
 };
 

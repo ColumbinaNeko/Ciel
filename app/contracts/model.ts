@@ -13,9 +13,14 @@ export type SongSetDesign = {
   videoOffsetMs?: number;
 };
 
+/** 谱面集来源：library 绑定一个曲库根指纹（可原地写回）；local 是浏览器本地项目（只进本地存储）。 */
+export type SetSource = { kind: "library"; libraryId: string } | { kind: "local" };
+
 export type SongSet = {
   folder: string; title: string; artist: string; creator: string;
   cover: string | null; audio: string | null; updated: number; bpm?: number | null; diffs: SongDiff[];
   design?: SongSetDesign | null;
+  /** 运行时来源（不来自 Rust 扫描 / 不落入曲库）；缺省按 local 处理，避免来源不明时误写回原曲库。 */
+  source?: SetSource;
 };
 export type Diff = SongDiff;

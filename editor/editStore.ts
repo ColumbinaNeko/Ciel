@@ -295,6 +295,14 @@ export function createEditStore(initialNotes: ManiaNote[] = []): EditStore {
   return new EditStore(initialNotes);
 }
 
+/** 以各自原谱为基线创建「已恢复快照」的编辑会话：基线仍是原谱，恢复内容作为一次覆盖参与 dirty 判断。
+ * 这样只有音符不同于原谱的难度也会被保存收集器当作已修改（而不是被当成干净基线跳过）。 */
+export function createRestoredEditStore(baseNotes: readonly ManiaNote[], restoredNotes: readonly ManiaNote[]): EditStore {
+  const store = new EditStore([...baseNotes]);
+  store.overwriteNotes(restoredNotes);
+  return store;
+}
+
 export const EMPTY_EDIT_STORE = new EditStore([]);
 
 /** 订阅一个 EditStore；store 为 null（谱面尚未载入）时使用空状态。 */

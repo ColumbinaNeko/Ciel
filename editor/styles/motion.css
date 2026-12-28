@@ -50,8 +50,31 @@
 }
 
 @keyframes ce-open-editor { from { opacity: .55; } }
+@keyframes ce-cover-fade { to { opacity: 0; } }
+@keyframes ce-dialog-enter {
+  from { opacity: 0; transform: translateY(5px) scale(.985); }
+}
+@keyframes ce-mark-in { from { transform: scaleY(.4); opacity: .45; } }
+.ce-cover-out { display: none; }
 @keyframes ce-open-diffs { from { opacity: 0; clip-path: inset(0 0 100%); } to { opacity: 1; clip-path: inset(0); } }
 @media (prefers-reduced-motion: no-preference) {
+  .ce-root[data-performance="off"] .ce-cover-out {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    animation: ce-cover-fade 400ms ease-in-out forwards;
+  }
+  .ce-root[data-performance="off"] .ui-modal { animation: ce-dialog-enter 180ms var(--ce-ease-emphasized); }
+  .ce-root[data-performance="off"] .ce-current-difficulty > span { animation: ce-mark-in 150ms ease-out; }
+  .ce-root[data-performance="off"] .ce-top-tab::after { transition: opacity 120ms, transform 180ms var(--ce-ease-emphasized); }
+  .ce-root[data-performance="off"] .ce-top-tab { transition: color 120ms, background-color 140ms; }
+  .ce-root[data-performance="off"] .ce-top-tab:hover { background-color: rgb(var(--ce-accent-rgb) / 7%); }
+  .ce-root[data-performance="off"] [data-skill-bars] rect { transition: opacity 110ms ease-out; }
+  .ce-root[data-performance="off"] .ce-editor-head,
+  .ce-root[data-performance="off"] .ce-transport,
+  .ce-root[data-performance="off"] .ce-pp-chip,
+  .ce-root[data-performance="off"] .ce-timeline-panel { transition: background-color 360ms ease, opacity 160ms ease; }
   .ce-root[data-performance="off"] { animation: ce-open-editor 200ms ease-out; }
   .ce-root[data-performance="off"] .ce-difficulty-list { animation: ce-open-diffs 160ms ease-out; }
   .ce-root[data-performance="off"] nav.app-card-rail { transition: width 180ms ease-out; }

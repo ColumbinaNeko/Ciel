@@ -31,7 +31,10 @@
   --ce-control-radius-lg: 8px;
   --ce-control-line: rgb(255 255 255 / 8%);
   --ce-control-line-strong: rgb(255 255 255 / 14%);
-  --ce-control-face: rgb(0 0 0 / 25%);
+  --ce-control-face: rgb(255 255 255 / 6%);
+  --ce-glass: color-mix(in srgb, rgb(var(--ce-accent-rgb)) 6%, rgb(var(--ce-ink-900)));
+  --ce-surface: color-mix(in srgb, var(--ce-glass) calc(100% * var(--ce-panel-alpha)), transparent);
+  --ce-panel-edge: inset 0 1px 0 rgb(255 255 255 / 4%);
   --ce-control-hover: rgb(255 255 255 / 6%);
   --ce-control-focus: rgb(255 255 255 / 30%);
   /* 字体 */

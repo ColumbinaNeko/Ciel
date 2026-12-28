@@ -37,7 +37,6 @@ const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 3;
 const ZOOM_STEP = 0.1;
 
-const BACKDROP = "#0f1015";
 const RED_MARK = "#e0505f";
 const AMBER_MARK = "#fbbf24";
 
@@ -126,6 +125,8 @@ function slimX(width: number, duration: number, ms: number): number {
 
 function paintSlimHead(ctx: CanvasRenderingContext2D, width: number, height: number, duration: number, currentMs: number): void {
   const px = slimX(width, duration, currentMs);
+  ctx.fillStyle = accentRgbCss(0.14);
+  ctx.fillRect(px - 3, 2, 6, height - 6);
   ctx.fillStyle = accentRgbCss(0.9);
   ctx.fillRect(px - 0.75, 2, 1.5, height - 6);
   ctx.beginPath();
@@ -467,7 +468,7 @@ function ContextAction({ onClick, children }: { onClick: () => void; children: R
   );
 }
 
-/** Bottom overview strip: waveform/density, timing and SV marks, bookmark and trim editing, playhead. */
+/** Bottom timeline strip: waveform/density, timing and SV marks, bookmark and trim editing, playhead. */
 export function BottomTimeline(props: Props) {
   const {
     waveform,
@@ -627,8 +628,6 @@ export function BottomTimeline(props: Props) {
       if (layerCtx) {
         layerCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
         layerCtx.clearRect(0, 0, width, height);
-        layerCtx.fillStyle = BACKDROP;
-        layerCtx.fillRect(0, 0, width, height);
         const middleY = WAVE_TOP + WAVE_HEIGHT / 2;
         if (slim) {
           paintSlimScene(layerCtx, width, total, chartNotes, timing, marks, loop, loopOn);
@@ -668,8 +667,7 @@ export function BottomTimeline(props: Props) {
       const progress = reveal ? (startedAt > 0 ? Math.min(1, Math.max(0, elapsed / REVEAL_LENGTH_MS)) : 0) : 1;
       const revealed = width * (1 - Math.pow(1 - progress, 3));
       if (revealed < width) {
-        ctx.fillStyle = BACKDROP;
-        ctx.fillRect(revealed, WAVE_TOP, width - revealed, WAVE_HEIGHT);
+        ctx.clearRect(revealed, WAVE_TOP, width - revealed, WAVE_HEIGHT);
       }
     }
 
@@ -739,6 +737,8 @@ export function BottomTimeline(props: Props) {
         const px = (head / total) * width;
         ctx.fillStyle = accentRgbCss(0.1);
         ctx.fillRect(0, WAVE_TOP, px, WAVE_HEIGHT);
+        ctx.fillStyle = accentRgbCss(0.14);
+        ctx.fillRect(px - 3, 0, 6, height);
         ctx.strokeStyle = accentRgbCss();
         ctx.lineWidth = 1.5;
         ctx.beginPath();
@@ -1092,7 +1092,7 @@ export function BottomTimeline(props: Props) {
   return (
     <div
       ref={wrapRef}
-      className="group relative w-full border-t border-white/[0.06] bg-[#0a0b0f]"
+      className="group relative w-full border-t border-white/[0.06]"
       style={{ height: showWaveform ? FULL_HEIGHT : SLIM_HEIGHT }}
     >
       <canvas

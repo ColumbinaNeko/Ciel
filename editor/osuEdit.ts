@@ -224,7 +224,8 @@ export function serializeOsuText(
 export function writeVideoEvent(source: string, name: string, offsetMs: number): string {
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
   const safeName = name.replace(/["\r\n]/g, "");
-  const event = "Video," + Math.max(0, Math.round(offsetMs)) + ',"' + safeName + '"';
+  // 视频偏移允许为负数（相对音频起点提前），不再归零。
+  const event = "Video," + Math.round(offsetMs) + ',"' + safeName + '"';
   const lines = source.split(/\r?\n/).filter((line) => !/^\s*Video\s*,/i.test(line));
   const range = findSection(lines, "Events");
   if (range) {
@@ -284,6 +285,31 @@ export function rateDifficultyName(baseName: string, rate: number, existing: rea
   return base + " (" + n + ")";
 }
 
+/** Rate 难度：同步缩放 [Events] 里的休息段/视频偏移与 [Editor] 的 Bookmarks（毫秒时间戳）。 */
+export function scaleRateEventsAndBookmarks(sourceText: string, eol: string, rate: number): string {
+  const safe = Number.isFinite(rate) && rate > 0 ? rate : 1;
+  const lines = sourceText.split(/\r?\n/);
+  let section = "";
+  for (let i = 0; i < lines.length; i++) {
+    const sec = lines[i].match(/^\s*\[([^\]]+)\]\s*$/);
+    if (sec) { section = sec[1].trim().toLowerCase(); continue; }
+    if (section === "events") {
+      const line = lines[i];
+      if (/^\s*2,/.test(line)) {
+        lines[i] = line.replace(/^(\s*2,)(-?[\d.]+),(-?[\d.]+)/, (_m, lead: string, a: string, b: string) => lead + Math.round(Number(a) / safe) + "," + Math.round(Number(b) / safe));
+      } else if (/^\s*(?:Video|1),/i.test(line)) {
+        lines[i] = line.replace(/^(\s*(?:Video|1),)(-?[\d.]+)(.*)$/i, (_m, lead: string, a: string, rest: string) => lead + Math.round(Number(a) / safe) + rest);
+      }
+    } else if (section === "editor") {
+      lines[i] = lines[i].replace(/^(\s*Bookmarks\s*:\s*)(.*)$/i, (_m, lead: string, list: string) => lead + list.split(",").map((v) => {
+        const n = Number(v.trim());
+        return Number.isFinite(n) && v.trim() !== "" ? String(Math.round(n / safe)) : v.trim();
+      }).join(","));
+    }
+  }
+  return lines.join(eol);
+}
+
 /**
  * Rate「创建新难度」的内存实现：
  * 音符开始/结束时间与红线时间除以倍率（BPM 乘倍率），绿线 SV 不变，Version 重命名、BeatmapID 归零。
@@ -304,6 +330,7 @@ export function createRateOsuText(
     endTime: note.endTime === undefined ? undefined : Math.round(note.endTime / safeRate),
   }));
   let text = scaleTimingPoints(sourceText, eol, safeRate);
+  text = scaleRateEventsAndBookmarks(text, eol, safeRate);
   // 新难度不复用被复制难度的在线 BeatmapID；BeatmapSetID 保留。
   const lines = text.split(/\r?\n/);
   const meta = findSection(lines, "Metadata");

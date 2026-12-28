@@ -241,7 +241,7 @@ export function SvModal({
   const bookmarkPicker = (onPick: (ms: number) => void, aria: string) =>
     bookmarkOptions.length > 0 ? (
       <Menu
-        className="!h-8 shrink-0 bg-black/20 !px-2 ring-1 ring-inset ring-white/[0.08]"
+        className="!h-8 shrink-0 ce-tool-field !px-2 ring-1 ring-inset ring-white/[0.08]"
         title={t("sv.fromBookmark")}
         label={<span aria-label={aria}><BookmarkIcon className="block h-5 w-5 text-slate-300" /></span>}
         items={bookmarkOptions.map(({ ms, label }) => ({ label: formatTime(ms) + (label ? " · " + label : ""), onClick: () => { onPick(Math.round(ms)); setApplied(false); } }))}

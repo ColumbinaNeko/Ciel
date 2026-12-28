@@ -1,6 +1,6 @@
 /** 难度栏的行排序（星级升序，同星保持谱面原顺序）与名称尾缀拆分。 */
 export type RailNameParts = { name: string; suffix: string };
-const RATE_SUFFIX = /\s*(\[[^\]\s]+x Rate\](?:\s+\(\d+\))?)$/;
+const RATE_SUFFIX = /(?:^|\s+)((?:\[[^\]\s]+x Rate\]|\d+(?:\.\d+)?[x×])(?:\s+\(\d+\))?)$/i;
 export function railDifficultyLabelParts(fullName: string): RailNameParts {
   const trimmed = fullName.trim();
   const match = trimmed.match(RATE_SUFFIX);

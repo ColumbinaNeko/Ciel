@@ -1,6 +1,6 @@
 import type { AudioSeekTransition } from "./audioSeek";
 
-/** Pointer travel (px) after which a press on the overview counts as a scrub. */
+/** Pointer travel (px) after which a press on the timeline strip counts as a scrub. */
 export const TIMELINE_DRAG_SLOP_PX = 4;
 
 export type TimelineSeekPhase = "press" | "drag" | "release";

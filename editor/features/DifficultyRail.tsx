@@ -43,7 +43,7 @@ export function DifficultyRail({ items, activeId, onSelect }: {
               key={id}
               role="presentation"
               className={`group relative flex h-8 min-w-0 shrink-0 items-center rounded-md transition ${
-                on ? "bg-white/[0.07]" : "hover:bg-white/[0.045]"
+                on ? "ce-current-difficulty" : "hover:bg-white/[0.045]"
               }`}
             >
               {on && (
@@ -74,15 +74,13 @@ export function DifficultyRail({ items, activeId, onSelect }: {
                     </span>
                   )}
                   {parts.suffix && (
-                    <span className={`shrink-0 whitespace-nowrap ${on ? "font-medium text-slate-200" : "text-slate-400"}`}>
+                    <span className={`shrink-0 whitespace-nowrap tabular-nums ${on ? "font-medium text-sky-200" : "text-sky-300/80"}`}>
                       {parts.suffix}
                     </span>
                   )}
                 </span>
-                <span className="shrink-0 text-2xs tabular-nums text-slate-500">{keyCount}K</span>
+                <span className="shrink-0 w-6 text-right text-2xs tabular-nums text-slate-400">{keyCount}K</span>
               </button>
-              {/* 旧行尾的 ··· 操作按钮在只读预览没有动作可做：保留同宽的占位，列宽与她的一致。 */}
-              <span aria-hidden="true" className="h-6 w-6 shrink-0" />
             </div>
           );
         })}

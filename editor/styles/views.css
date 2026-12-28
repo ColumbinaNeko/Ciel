@@ -34,7 +34,7 @@
   left: 8px;
   height: 2px;
   border-radius: 2px;
-  background: #ffffff;
+  background: var(--ce-accent);
 }
 :where(.ce-root) .ui-tab:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: -2px; }
 
@@ -89,7 +89,7 @@
   background: linear-gradient(180deg, rgb(50 55 74 / 78%), rgb(30 34 48 / 86%));
 }
 
-/* 工作区顶部的 编辑 / 设计 / 时序 页签：选中项底部一条白色短横线。 */
+/* 工作区顶部的 编辑 / 设计 / 时序 页签：选中项使用背景强调色。 */
 :where(.ce-root) .ce-top-tab {
   position: relative;
   display: inline-flex;
@@ -106,7 +106,7 @@
 }
 :where(.ce-root) .ce-top-tab:hover { color: rgb(var(--ce-slate-200)); }
 :where(.ce-root) .ce-top-tab[aria-selected="true"] { color: rgb(var(--ce-slate-100)); }
-:where(.ce-root) .ce-top-tab[aria-selected="true"]::after {
+:where(.ce-root) .ce-top-tab::after {
   content: "";
   position: absolute;
   left: 8px;
@@ -114,7 +114,13 @@
   bottom: 0;
   height: 2px;
   border-radius: 2px;
-  background: #ffffff;
+  background: var(--ce-accent);
+  opacity: 0;
+  transform: scaleX(.35);
+}
+.ce-root .ce-top-tab[aria-selected="true"]::after {
+  opacity: 1;
+  transform: scaleX(1);
 }
 :where(.ce-root) .ce-top-tab:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: -4px; border-radius: 6px; }
 
@@ -168,3 +174,5 @@
 }
 :where(.ce-root) .design-view .app-card-rail .text-slate-400 { color: rgb(203 213 225 / 0.92); }
 :where(.ce-root) .design-view .app-card-rail .text-slate-500 { color: rgb(203 213 225 / 0.75); }
+.ce-root .ce-reference-pane { opacity: .85; }
+.ce-root[data-zen="on"] .ce-editor-head:not(:hover):not(:focus-within) { opacity: .72; }

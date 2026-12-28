@@ -1037,25 +1037,26 @@ async function runSuites(mediaMod, libraryMod) {
           assert.deepEqual(idsOf(querySongs(index, { keys: 2 })), ["delta/quiet"]);
         }),
 
-        t("querySongs likedOnly：仅 likedOnly=true 时按 liked 的 folder 精确过滤，缺省/空集返回空", () => {
+        t("querySongs likedOnly：仅 likedOnly=true 时按 liked 的身份键（来源::folder）精确过滤，缺省/空集返回空", () => {
           const songs = makeLibraryFixture();
           const index = buildSongIndex(songs);
-          const liked = new Set(["alpha/dance", "gamma/waltz", "not-in-index"]);
+          const liked = new Set(["local::alpha/dance", "local::gamma/waltz", "local::not-in-index"]);
 
           assert.deepEqual(idsOf(querySongs(index, { likedOnly: true, liked })), ["alpha/dance", "gamma/waltz"], "应保留 liked 中存在的 folder 并保持原顺序");
           assert.deepEqual(idsOf(querySongs(index, { likedOnly: true })), [], "likedOnly 但没有 liked 应返回空");
           assert.deepEqual(idsOf(querySongs(index, { likedOnly: true, liked: new Set() })), [], "liked 为空集应返回空");
-          assert.deepEqual(idsOf(querySongs(index, { likedOnly: true, liked: new Set(["not-in-index"]) })), [], "只含未知 folder 应返回空");
+          assert.deepEqual(idsOf(querySongs(index, { likedOnly: true, liked: new Set(["local::not-in-index"]) })), [], "只含未知身份键应返回空");
           assert.deepEqual(idsOf(querySongs(index, { likedOnly: false, liked })), idsOf(songs), "likedOnly=false 时忽略 liked");
           assert.deepEqual(idsOf(querySongs(index, { liked })), idsOf(songs), "省略 likedOnly 时忽略 liked");
-          assert.deepEqual(idsOf(querySongs(index, { likedOnly: true, liked: new Set(["ALPHA/DANCE"]) })), [], "folder 匹配应区分大小写（精确）");
+          assert.deepEqual(idsOf(querySongs(index, { likedOnly: true, liked: new Set(["ALPHA/DANCE"]) })), [], "裸 folder 旧记录不能命中已按身份键过滤的查询");
+          assert.deepEqual(idsOf(querySongs(index, { likedOnly: true, liked: new Set(["local::ALPHA/DANCE"]) })), [], "身份键里的 folder 匹配应区分大小写（精确）");
           assert.equal(querySongs(index, { likedOnly: true, liked })[0], songs[0], "应返回原曲目引用");
         }),
 
         t("querySongs 组合过滤：text + keys + likedOnly 同时生效，保持顺序与原引用", () => {
           const songs = makeLibraryFixture();
           const index = buildSongIndex(songs);
-          const liked = new Set(["alpha/dance", "gamma/waltz", "delta/quiet", "epsilon/echo"]);
+          const liked = new Set(["local::alpha/dance", "local::gamma/waltz", "local::delta/quiet", "local::epsilon/echo"]);
 
           assert.deepEqual(idsOf(querySongs(index, { text: "kumo", keys: 7, likedOnly: true, liked })), ["alpha/dance"]);
           assert.deepEqual(idsOf(querySongs(index, { text: "kumo", keys: 2, likedOnly: true, liked })), [], "text/liked 命中但键数不命中应为空");
@@ -1211,7 +1212,7 @@ async function runSuites(mediaMod, libraryMod) {
         t("buildSongIndex 一次 + querySongs 100 次混合查询在宽松预算内", () => {
           const songs = makeLargeLibrary();
           const likedSmall = new Set();
-          for (let i = 0; i < 200; i += 1) likedSmall.add(songs[(i * 97) % songs.length].folder);
+          for (let i = 0; i < 200; i += 1) likedSmall.add("local::" + songs[(i * 97) % songs.length].folder);
           const queries = [
             { text: "perf song 001" },
             { text: "extra 0100" },
@@ -1254,8 +1255,8 @@ async function runSuites(mediaMod, libraryMod) {
 
         t("likedOnly 查询耗时不随 liked 集合从 200 → 20000 骤增（宽松相对阈值 + 绝对兜底）", () => {
           const songs = makeLargeLibrary();
-          const smallLiked = new Set(songs.slice(0, 200).map((song) => song.folder));
-          const largeLiked = new Set(songs.map((song) => song.folder));
+          const smallLiked = new Set(songs.slice(0, 200).map((song) => "local::" + song.folder));
+          const largeLiked = new Set(songs.map((song) => "local::" + song.folder));
           assert.equal(smallLiked.size, 200);
           assert.equal(largeLiked.size, LARGE_SONG_COUNT);
           const index = buildSongIndex(songs);

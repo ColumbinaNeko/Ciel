@@ -119,7 +119,6 @@ export function serializeStorageFiles(entries: StorageEntryMap): Record<string, 
   const collapsed = take(STORAGE_KEYS.skillsetCollapsed);
   if (collapsed === "1" || collapsed === "0") preferences.skillsetCollapsed = collapsed === "1";
   else if (collapsed !== undefined) extras[STORAGE_KEYS.skillsetCollapsed] = collapsed;
-  putParsed(preferences, "mapOverviewRect", take(STORAGE_KEYS.mapOverviewRect), STORAGE_KEYS.mapOverviewRect);
   putParsed(preferences, "presets", take(STORAGE_KEYS.presets), STORAGE_KEYS.presets);
 
   /* editor/recovery.json */
@@ -208,7 +207,6 @@ export function parseStorageFiles(files: Record<string, string>): StorageEntryMa
     if (typeof preferences.setupRailOpen === "boolean") entries[STORAGE_KEYS.setupRailOpen] = preferences.setupRailOpen ? "1" : "0";
     if (typeof preferences.placementTool === "string") entries[STORAGE_KEYS.placementTool] = preferences.placementTool;
     if (typeof preferences.skillsetCollapsed === "boolean") entries[STORAGE_KEYS.skillsetCollapsed] = preferences.skillsetCollapsed ? "1" : "0";
-    if (preferences.mapOverviewRect !== undefined) setJson(STORAGE_KEYS.mapOverviewRect, preferences.mapOverviewRect);
     if (preferences.presets !== undefined) setJson(STORAGE_KEYS.presets, preferences.presets);
   }
   const recovery = parseObject(files["editor/recovery.json"]);

@@ -1170,136 +1170,20 @@ struct LibraryChartWrite {
     folder: String,
     file: String,
     text: String,
-}
-
-/// 把编辑后的谱面文本写回曲库源目录（原地覆盖原 .osu；新 Rate 难度在同一套目录里新建 .osu）。
-/// 只允许直接位于当前曲库根下的文件夹里的普通 .osu 文件，拒绝路径穿越/符号链接；逐文件临时文件+替换，失败尽量回滚。
-fn write_library_chart_files(root: &Path, files: &[LibraryChartWrite]) -> Result<(), String> {
-    let root_real = fs::canonicalize(root).map_err(|_| "not-found".to_string())?;
-    let mut prepared: Vec<(PathBuf, PathBuf, Option<Vec<u8>>)> = Vec::new();
-    let mut cleanup_temps = |items: &[(PathBuf, PathBuf, Option<Vec<u8>>)]| {
-        for (_, temp, _) in items { let _ = fs::remove_file(temp); }
-    };
-    for (index, item) in files.iter().enumerate() {
-        let is_osu = item.file.len() > 4 && item.file.to_ascii_lowercase().ends_with(".osu");
-        if !is_segment(&item.folder) || !is_segment(&item.file) || !is_osu {
-            cleanup_temps(&prepared);
-            return Err("invalid-params".to_string());
-        }
-        let set_dir = root.join(&item.folder);
-        let real_dir = fs::canonicalize(&set_dir).map_err(|_| "not-found".to_string())?;
-        if real_dir.parent() != Some(root_real.as_path()) {
-            cleanup_temps(&prepared);
-            return Err("forbidden".to_string());
-        }
-        let target = real_dir.join(&item.file);
-        if let Ok(meta) = fs::symlink_metadata(&target) {
-            if !meta.file_type().is_file() || meta.file_type().is_symlink() {
-                cleanup_temps(&prepared);
-                return Err("forbidden".to_string());
-            }
-        }
-        let original = match fs::read(&target) {
-            Ok(bytes) => Some(bytes),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => {
-                cleanup_temps(&prepared);
-                return Err("read-failed".to_string());
-            }
-        };
-        if original.as_deref() == Some(item.text.as_bytes()) { continue; }
-        let temp = real_dir.join(format!(".{}.ciel-save-{}-{}.tmp", item.file, std::process::id(), index));
-        let written = (|| -> Result<(), String> {
-            use std::io::Write;
-            let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|_| "write-failed".to_string())?;
-            out.write_all(item.text.as_bytes()).map_err(|_| "write-failed".to_string())?;
-            out.sync_all().map_err(|_| "write-failed".to_string())?;
-            Ok(())
-        })();
-        if let Err(err) = written {
-            let _ = fs::remove_file(&temp);
-            cleanup_temps(&prepared);
-            return Err(err);
-        }
-        prepared.push((target, temp, original));
-    }
-    let mut done: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
-    for (pos, (target, temp, original)) in prepared.iter().enumerate() {
-        if let Err(_) = fs::rename(temp, target) {
-            for (_, rest_temp, _) in prepared.iter().skip(pos) { let _ = fs::remove_file(rest_temp); }
-            for (done_target, done_original) in done.into_iter().rev() {
-                match done_original {
-                    Some(bytes) => { let _ = fs::write(&done_target, bytes); }
-                    None => { let _ = fs::remove_file(&done_target); }
-                }
-            }
-            return Err("write-failed".to_string());
-        }
-        done.push((target.clone(), original.clone()));
-    }
-    Ok(())
+    /// 新文件（如新建 Rate）时置 true：目标已存在则拒绝覆盖并整批失败（"exists"）。
+    #[serde(default)]
+    exclusive: bool,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LibraryAssetWrite {
     folder: String,
     name: String,
     data_url: String,
 }
 
-/// 把编辑器里替换的设计资源（背景/音频/视频的 data URL）写进源曲目文件夹，供重新扫描直接使用。
-fn write_library_asset_files(root: &Path, files: &[LibraryAssetWrite]) -> Result<(), String> {
-    use base64::Engine as _;
-    let root_real = fs::canonicalize(root).map_err(|_| "not-found".to_string())?;
-    for item in files {
-        if !is_segment(&item.folder) || !is_segment(&item.name) || item.name.to_ascii_lowercase().ends_with(".osu") {
-            return Err("invalid-params".to_string());
-        }
-        let set_dir = root.join(&item.folder);
-        let real_dir = fs::canonicalize(&set_dir).map_err(|_| "not-found".to_string())?;
-        if real_dir.parent() != Some(root_real.as_path()) {
-            return Err("forbidden".to_string());
-        }
-        let payload = item.data_url.split_once(',').map(|(_, p)| p).ok_or("invalid-data")?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(payload.trim()).map_err(|_| "invalid-data".to_string())?;
-        let target = real_dir.join(&item.name);
-        if let Ok(meta) = fs::symlink_metadata(&target) {
-            if !meta.file_type().is_file() || meta.file_type().is_symlink() { return Err("forbidden".to_string()); }
-        }
-        let temp = real_dir.join(format!(".{}.ciel-asset-{}.tmp", item.name, std::process::id()));
-        let result = (|| -> Result<(), String> {
-            use std::io::Write;
-            let mut out = fs::OpenOptions::new().write(true).create_new(true).open(&temp).map_err(|_| "write-failed".to_string())?;
-            out.write_all(&bytes).map_err(|_| "write-failed".to_string())?;
-            out.sync_all().map_err(|_| "write-failed".to_string())?;
-            fs::rename(&temp, &target).map_err(|_| "write-failed".to_string())?;
-            Ok(())
-        })();
-        if let Err(err) = result { let _ = fs::remove_file(&temp); return Err(err); }
-    }
-    Ok(())
-}
-
-#[tauri::command]
-fn ciel_write_library_assets(files: Vec<LibraryAssetWrite>, state: State<'_, LibraryState>) -> Result<(), String> {
-    let root = state
-        .root
-        .read()
-        .map(|guard| guard.clone())
-        .map_err(|_| "state-unavailable".to_string())?;
-    write_library_asset_files(&root, &files)
-}
-
-/// 桌面编辑器保存：把谱面文本写回曲库根目录下的原曲目文件夹（原地更新原 .osu）。
-#[tauri::command]
-fn ciel_write_library_charts(files: Vec<LibraryChartWrite>, state: State<'_, LibraryState>) -> Result<(), String> {
-    let root = state
-        .root
-        .read()
-        .map(|guard| guard.clone())
-        .map_err(|_| "state-unavailable".to_string())?;
-    write_library_chart_files(&root, &files)
-}
+mod library_save;
 
 /// 读取曲目目录下单个 .osu 的文本；拒绝路径穿越与经符号链接逃出曲库。
 #[tauri::command]
@@ -1660,8 +1544,8 @@ fn main() {
             ciel_load_library,
             ciel_library_info,
             ciel_load_chart,
-            ciel_write_library_charts,
-            ciel_write_library_assets,
+            library_save::ciel_library_baseline,
+            library_save::ciel_save_library_project,
             ciel_scan_start,
             ciel_scan_next,
             ciel_scan_cancel,
@@ -2024,26 +1908,47 @@ mod tests {
     #[test]
     fn library_chart_write_overwrites_in_place_and_rejects_escape() {
         let root = temp_dir("library-chart-write");
+        let write_library_chart_files = |root: &Path, files: &[LibraryChartWrite]| {
+            library_save::test_save(root, files, &[])
+        };
+        let write_library_asset_files = |root: &Path, assets: &[LibraryAssetWrite]| {
+            library_save::test_save(root, &[], assets)
+        };
         let set_dir = root.join("pack set");
         fs::create_dir_all(&set_dir).unwrap();
         fs::write(set_dir.join("a.osu"), "old-a").unwrap();
         fs::write(set_dir.join("b.osu"), "old-b").unwrap();
+        library_save::test_conflict_and_retry(&root, &set_dir);
         let writes = vec![
-            LibraryChartWrite { folder: "pack set".into(), file: "a.osu".into(), text: "new-a".into() },
-            LibraryChartWrite { folder: "pack set".into(), file: "rate.osu".into(), text: "new-rate".into() },
+            LibraryChartWrite { folder: "pack set".into(), file: "a.osu".into(), text: "new-a".into(), exclusive: false },
+            LibraryChartWrite { folder: "pack set".into(), file: "rate.osu".into(), text: "new-rate".into(), exclusive: true },
         ];
         write_library_chart_files(&root, &writes).unwrap();
         assert_eq!(fs::read_to_string(set_dir.join("a.osu")).unwrap(), "new-a");
         assert_eq!(fs::read_to_string(set_dir.join("rate.osu")).unwrap(), "new-rate");
         assert_eq!(fs::read_to_string(set_dir.join("b.osu")).unwrap(), "old-b", "untouched sibling stays as-is");
         assert!(!fs::read_dir(&set_dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")), "temp files cleaned");
-        let bad = vec![LibraryChartWrite { folder: "../escape".into(), file: "a.osu".into(), text: "x".into() }];
+        // exclusive（新 Rate）目标已存在：拒绝覆盖，整批不落盘，也不残留临时文件。
+        let exclusive_conflict = vec![
+            LibraryChartWrite { folder: "pack set".into(), file: "a.osu".into(), text: "blocked-a".into(), exclusive: false },
+            LibraryChartWrite { folder: "pack set".into(), file: "rate.osu".into(), text: "blocked-rate".into(), exclusive: true },
+            LibraryChartWrite { folder: "pack set".into(), file: "fresh.osu".into(), text: "fresh".into(), exclusive: true },
+        ];
+        assert_eq!(write_library_chart_files(&root, &exclusive_conflict).unwrap_err(), "exists");
+        assert_eq!(fs::read_to_string(set_dir.join("a.osu")).unwrap(), "new-a", "batch rejection leaves existing files untouched");
+        assert_eq!(fs::read_to_string(set_dir.join("rate.osu")).unwrap(), "new-rate", "exclusive conflict never overwrites the existing target");
+        assert!(!set_dir.join("fresh.osu").exists(), "no file from a rejected batch is created");
+        assert!(!fs::read_dir(&set_dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().ends_with(".tmp")), "temp files cleaned after exclusive conflict");
+        // exclusive 且目标不存在：正常创建新 Rate 文件。
+        write_library_chart_files(&root, &[LibraryChartWrite { folder: "pack set".into(), file: "fresh.osu".into(), text: "fresh".into(), exclusive: true }]).unwrap();
+        assert_eq!(fs::read_to_string(set_dir.join("fresh.osu")).unwrap(), "fresh");
+        let bad = vec![LibraryChartWrite { folder: "../escape".into(), file: "a.osu".into(), text: "x".into(), exclusive: false }];
         assert_eq!(write_library_chart_files(&root, &bad).unwrap_err(), "invalid-params");
-        let bad_file = vec![LibraryChartWrite { folder: "pack set".into(), file: "../a.osu".into(), text: "x".into() }];
+        let bad_file = vec![LibraryChartWrite { folder: "pack set".into(), file: "../a.osu".into(), text: "x".into(), exclusive: false }];
         assert_eq!(write_library_chart_files(&root, &bad_file).unwrap_err(), "invalid-params");
-        let bad_root = vec![LibraryChartWrite { folder: ".".into(), file: "a.osu".into(), text: "x".into() }];
+        let bad_root = vec![LibraryChartWrite { folder: ".".into(), file: "a.osu".into(), text: "x".into(), exclusive: false }];
         assert_eq!(write_library_chart_files(&root, &bad_root).unwrap_err(), "invalid-params");
-        let missing = vec![LibraryChartWrite { folder: "missing".into(), file: "a.osu".into(), text: "x".into() }];
+        let missing = vec![LibraryChartWrite { folder: "missing".into(), file: "a.osu".into(), text: "x".into(), exclusive: false }];
         assert_eq!(write_library_chart_files(&root, &missing).unwrap_err(), "not-found");
         let assets = vec![LibraryAssetWrite { folder: "pack set".into(), name: "bg.jpg".into(), data_url: "data:image/jpeg;base64,aGVsbG8=".into() }];
         write_library_asset_files(&root, &assets).unwrap();

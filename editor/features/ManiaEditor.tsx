@@ -36,7 +36,6 @@ import {
 import { buildSvMap, svPositionAt } from "../lib/sv";
 import { effectiveSnapDivisor, nearestSliderIndex } from "../lib/snapState";
 import { firstNoteFrom, notesByTime } from "../lib/notesMemo";
-import { publishEditorViewport } from "../lib/editorViewport";
 import { notesToPattern } from "../lib/patterns";
 import {
   NOTE_CLIP_DRAG_TYPE,
@@ -888,7 +887,6 @@ export function ManiaEditor(props: ManiaEditorProps) {
     markDirty: invalidate,
     mirrorSelection: mirrorMarked,
     moveDragRef: grabDragRef,
-    nudgeSelection: stepMarked,
     openPatternImage: openSelectionCard,
     pasteFromKeyboard: pasteFromSystem,
     placementToolRef: lastPlacementRef,
@@ -1632,8 +1630,6 @@ export function ManiaEditor(props: ManiaEditorProps) {
     const edgeTimeB = timeForY(height);
     const topTime = Math.max(edgeTimeA, edgeTimeB);
     const bottomTime = Math.min(edgeTimeA, edgeTimeB);
-    const viewportChannel = live.viewportChannel;
-    if (viewportChannel) publishEditorViewport(viewportChannel, bottomTime, topTime, now);
     // 近乎静止的 SV 区（0.01x）会把可视时间窗放大 100 倍；与其描几千条线，不如整帧跳过网格。
     const gridOverload =
       warpMixRef.current > 0.001 &&
@@ -1777,8 +1773,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
           ctx.fillStyle = "rgba(255,214,102,0.12)";
           roundRect(ctx, rx, ry, rw, rh, radius);
           ctx.fill();
-          ctx.shadowColor = "rgba(255,201,74,0.5)";
-          ctx.shadowBlur = 13;
+          ctx.shadowColor = "rgba(255,201,74,0.36)";
+          ctx.shadowBlur = 7;
           ctx.strokeStyle = "rgba(255,201,74,0.32)";
           ctx.lineWidth = 3;
           roundRect(ctx, rx, ry, rw, rh, radius);
@@ -3679,7 +3675,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
             <span className="pl-1 font-medium text-slate-300">
               {t("hitsoundBar.title")}
             </span>
-            <div className="flex gap-0.5 rounded-md bg-black/25 p-0.5">
+            <div className="flex gap-0.5 rounded-md ce-tool-field p-0.5">
               {SAMPLE_SET_NAMES.map((name, index) => (
                 <button
                   key={name}

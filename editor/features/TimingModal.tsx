@@ -416,7 +416,7 @@ export const TimingModal = memo(function TimingModal({
 
 function Nudges({ onNudge }: { onNudge: (delta: number) => void }) {
   return (
-    <div className="flex gap-px overflow-hidden rounded-md bg-black/20 p-0.5 ring-1 ring-inset ring-white/[0.08]">
+    <div className="flex gap-px overflow-hidden rounded-md ce-tool-field p-0.5 ring-1 ring-inset ring-white/[0.08]">
       {NUDGES.map((delta) => (
         <button key={delta} type="button" onClick={() => onNudge(delta)} className="h-6 rounded px-2 font-mono text-[11px] font-medium tabular-nums text-slate-300 transition-colors duration-[var(--ce-motion-quick)] hover:bg-white/[0.06] hover:text-slate-50">
           {delta > 0 ? "+" + delta : delta}
@@ -458,7 +458,7 @@ function PointRow({ point: p, index, expanded, selected, onExpand, onSelect, can
         </button>
       </div>
       {expanded && (
-        <div className="flex flex-col gap-3 border-t border-white/[0.08] bg-black/20 px-3 py-3">
+        <div className="flex flex-col gap-3 border-t border-white/[0.08] ce-tool-field px-3 py-3">
           <div className="flex flex-wrap items-end gap-2">
             <Field stack label={t("timing.timeMs")}>
               <NumberInput value={p.time} step={0.001} onChange={(e) => onUpdate({ time: Number(e.target.value) || 0 })} className="w-28" />

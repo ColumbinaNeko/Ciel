@@ -5,9 +5,11 @@ export function timelineKeyboardTarget(key: string, baseMs: number, durationMs: 
   const stride = shift ? 5000 : 1000;
   switch (key) {
     case "ArrowLeft":
+    case "ArrowDown":
     case "Left":
       return anchor > stride ? anchor - stride : 0;
     case "ArrowRight":
+    case "ArrowUp":
     case "Right":
       return anchor + stride < durationMs ? anchor + stride : durationMs;
     case "Home":

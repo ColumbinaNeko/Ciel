@@ -79,18 +79,6 @@ export default function EditorSection({ settings, update }: SectionProps) {
         </SettingRow>
 
         <SettingRow
-          label={ts("editor.mapOverview.label")}
-          hint={ts("editor.mapOverview.hint")}
-          keywords={["map overview", "minimap"]}
-        >
-          <Toggle
-            label={ts("editor.mapOverview.label")}
-            checked={settings.showMapOverview}
-            onChange={(showMapOverview) => update({ showMapOverview })}
-          />
-        </SettingRow>
-
-        <SettingRow
           label={ts("editor.ppCounter.label")}
           hint={ts("editor.ppCounter.hint")}
           keywords={["pp", "speed"]}

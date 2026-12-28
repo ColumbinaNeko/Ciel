@@ -28,10 +28,11 @@ export function useCollections() {
     setPlaylists(next);
     return true;
   }, []);
-  const mutatePlaylists = useCallback((fn: (prev: Playlist[]) => Playlist[]) => {
+  const mutatePlaylists = useCallback((fn: (prev: Playlist[]) => Playlist[]): boolean => {
     const prev = playlistsRef.current;
     const next = fn(prev);
-    if (next !== prev) commitPlaylists(next);
+    if (next === prev) return true;
+    return commitPlaylists(next);
   }, [commitPlaylists]);
   const mutateFavs = (fn: (prev: Set<string>) => Set<string>): boolean => {
     const prev = favsRef.current;
