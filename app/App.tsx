@@ -20,7 +20,8 @@ import { SideNav } from "../main/shell/SideNav";
 import MappingPage from "../main/mapping/MappingPage";
 import Inspector, { InspectorToggle, type InspectorMode } from "../main/inspector";
 import EditorShell from "../editor";
-import { isDesktop, loadLibraryChart, loadLibraryInfo, pickLibraryFolder, scanLibrary, saveLibraryProject, type LibraryAssetWrite } from "./capabilities";
+import { useRelay, type RelayInput } from "../editor/hooks/useRelay";
+import { isDesktop, loadChartFor, loadLibraryChart, loadLibraryInfo, pickLibraryFolder, scanLibrary, saveLibraryProject, type LibraryAssetWrite } from "./capabilities";
 import { hashLibraryRoot, migrateLegacyKeys, resolveWriteBackTarget, setKey, tagLibrarySets, tagLocalSets } from "./setIdentity";
 import { isTargetOsuFile, makeRateFileName } from "../shared/chartFile";
 import { clearSavedLibraryRoot, loadSavedLibraryRoot, saveLibraryRoot } from "./libraryRoot";
@@ -500,6 +501,43 @@ export default function App() {
   })();
   const playingDiff = playingSet && playingFile ? playingSet.diffs.find((d) => d.file === playingFile) : undefined;
 
+  /* ---------------- Ciel Relay（桌面端，全局）：主界面发选中难度，编辑器发当前编辑文档 ---------------- */
+  const relaySource = useRef<RelayInput>({ id: "", serialize: () => null, background: "", time: () => 0, length: 0, playing: false });
+  const libDiff = activeSet ? (selected?.diff ?? activeSet.diffs[0] ?? null) : null;
+  const libKey = activeSet && libDiff ? setKey(activeSet) + "::" + libDiff.file : "";
+  // 未选具体难度时曲库播的是整首（track id = folder）；选了难度则是 folder::file。
+  const libTrackKey = activeSet ? (selected?.diff ? activeSet.folder + "::" + selected.diff.file : activeSet.folder) : null;
+  const [libChart, setLibChart] = useState<{ key: string; text: string } | null>(null);
+  const libRelayInput: RelayInput = {
+    id: scene === "library" && libKey ? "library::" + libKey : "",
+    serialize: () => (libChart && libChart.key === libKey ? libChart.text : null),
+    background: libDiff ? (libDiff.bg || activeSet?.cover || "") : "",
+    time: () => {
+      const s = media.getSnapshot();
+      return libTrackKey && s.track?.id === libTrackKey ? s.positionMs : 0;
+    },
+    length: libTrackKey && mediaSnap.track?.id === libTrackKey ? mediaSnap.durationMs : 0,
+    playing: Boolean(libTrackKey && mediaSnap.track?.id === libTrackKey && mediaSnap.playing),
+  };
+  // 主界面（曲库/设置/项目页）由 App 提供发布源；编辑器挂载时 EditorShell 会覆盖为当前编辑文档。
+  useEffect(() => {
+    if (scene !== "editor") relaySource.current = libRelayInput;
+  });
+  const relay = useRelay(relaySource, (error) => setNotice({ kind: "error", text: tr("relay.failed") + " " + error }));
+  // 曲库选中难度变化或 Relay 刚开启时读取 .osu 文本；未开启不读。
+  useEffect(() => {
+    setLibChart(null);
+    if (scene !== "library" || !relay.enabled || !activeSet || !libDiff) return;
+    let alive = true;
+    const key = libKey;
+    loadChartFor(activeSet.source, activeSet.folder, libDiff.file).then((text) => {
+      if (!alive) return;
+      setLibChart({ key, text });
+      relay.changed.current = Date.now();
+    }).catch(() => { if (alive) setLibChart(null); });
+    return () => { alive = false; };
+  }, [scene, relay.enabled, activeSet, libDiff, libKey]);
+
   // 曲库高亮跟随实际播放：trackId 变化（自动下一首、上一首/下一首、进/出编辑器）才同步；纯方向键浏览不触发。
   useEffect(() => {
     if (scene !== "library" || !playingSet) return;
@@ -850,6 +888,8 @@ export default function App() {
           onSelectDiff={(d) => setSelected((prev) => (prev ? { ...prev, diff: d } : prev))}
           onOpenSettings={() => setSettingsOpen(true)}
           settingsSlot={settingsOpen ? <SettingsPage embedded onBack={() => setSettingsOpen(false)} backLabel={tr("editor.backToEditor")} /> : null}
+          relaySource={relaySource}
+          relayChanged={relay.changed}
           onSaveSet={async (saved, activeFile, writes, base) => {
             // 保存前核验目标：来源必须是 library、指纹等于当前曲库根、扫描结果里存在同一身份；
             // 否则（本地项目、来源不明、换过曲库根）不原地写回，改为另存本地副本。
@@ -949,6 +989,19 @@ export default function App() {
     );
   }
 
+  const relayNav = desktopShell ? (
+    <button
+      type="button"
+      className={"cm-nav cm-relay" + (relay.enabled ? (relay.dedicatedOnly ? " on cm-relay-warn" : " on cm-relay-on") : "")}
+      aria-pressed={relay.enabled}
+      title={relay.enabled ? tr(relay.dedicatedOnly ? "relay.dedicatedOnly" : "relay.stopDetail") : tr("relay.startDetail")}
+      onClick={relay.toggle}
+    >
+      <span aria-hidden="true">{relay.enabled ? "●" : "○"}</span>Relay
+      {relay.enabled && relay.dedicatedOnly && <span className="cm-count">24100</span>}
+    </button>
+  ) : null;
+
   return (
     <>
     <DesktopWindowGuard />
@@ -966,6 +1019,7 @@ export default function App() {
             <button className={mappingOpen ? "cm-nav on" : "cm-nav"} onClick={openProjects}><span>＋</span>{tr("nav.projects")}</button>
           </div>
           <div className="cm-side-foot">
+            {relayNav}
             <button className="cm-nav" onClick={() => setSettingsOpen(true)}><span>⚙</span>{tr("nav.settings")}</button>
           </div>
         </aside>
@@ -990,6 +1044,7 @@ export default function App() {
             <button className={mappingOpen ? "cm-nav on" : "cm-nav"} onClick={openProjects}><span>＋</span>{tr("nav.projects")}</button>
           </div>
           <div className="cm-side-foot">
+            {relayNav}
             <button className="cm-nav" onClick={() => setSettingsOpen(true)}><span>⚙</span>{tr("nav.settings")}</button>
           </div>
         </aside>

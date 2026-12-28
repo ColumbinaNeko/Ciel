@@ -158,3 +158,64 @@
   scrollbar-width: thin;
 }
 .ce-skill-legend > span { flex-shrink: 0; }
+
+.ce-sv-panel { container-type: inline-size; }
+.ce-sv-panel .ce-sv-range { grid-template-columns: minmax(0, 1fr); }
+.ce-sv-panel :is(.ce-sv-pair, .ce-sv-point, .ce-sv-triple) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.ce-sv-panel .ce-sv-triple > :first-child { grid-column: 1 / -1; }
+.ce-sv-panel .ce-sv-point { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.ce-sv-footer { display: flex; align-items: center; gap: .75rem; width: 100%; }
+.ce-sv-footer > button { flex-shrink: 0; }
+@container (min-width: 33rem) {
+  .ce-sv-panel .ce-sv-range { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ce-sv-panel .ce-sv-spacing { grid-template-columns: minmax(0, 1fr); }
+.ce-sv-panel .ce-sv-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; }
+.ce-sv-panel [data-sv-curve]:focus-visible { box-shadow: inset 0 0 0 1px var(--ce-accent, #91a8ef); }
+
+/* 下拉菜单（文件 / 参考 / 书签等共用）：半透明玻璃浮层。 */
+:where(.ce-root) .ce-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 50;
+  min-width: 13.5rem;
+  max-width: min(18rem, calc(100vw - 16px));
+  margin-top: 6px;
+  padding: 6px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ce-glass) 86%, var(--ce-surface));
+  box-shadow: 0 16px 44px rgb(0 0 0 / 42%), inset 0 1px 0 rgb(255 255 255 / 6%);
+  backdrop-filter: blur(calc(var(--ce-panel-blur) * 1.1)) saturate(1.2);
+  color: rgb(226 232 240);
+  font-size: 12px;
+  line-height: 1.25;
+  transform-origin: top right;
+}
+:where(.ce-root) .ce-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: rgb(226 232 240);
+  text-align: left;
+  white-space: nowrap;
+  transition: background-color 120ms var(--ce-ease-standard), color 120ms var(--ce-ease-standard);
+}
+:where(.ce-root) .ce-menu-item:hover:not(:disabled),
+:where(.ce-root) .ce-menu-item:focus-visible:not(:disabled) {
+  background: rgb(255 255 255 / 8%);
+  color: #fff;
+  outline: none;
+}
+:where(.ce-root) .ce-menu-item:disabled { cursor: not-allowed; opacity: 0.4; }
+:where(.ce-root) .ce-menu-item.is-danger { color: #fda4af; }
+:where(.ce-root) .ce-menu-item.is-danger:hover:not(:disabled),
+:where(.ce-root) .ce-menu-item.is-danger:focus-visible:not(:disabled) { color: #fecdd3; }
+:where(.ce-root) .ce-menu-sep { height: 1px; margin: 5px 6px; background: rgb(255 255 255 / 7%); }

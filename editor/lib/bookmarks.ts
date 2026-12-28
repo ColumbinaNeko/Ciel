@@ -18,3 +18,25 @@ export function bookmarkInDirection(bookmarks: number[] | undefined, currentMs: 
   for (const v of list) if (v > currentMs + margin) return v;
   return list[0];
 }
+
+export function parseChartBookmarks(text: string | null): number[] {
+  const times = new Set<number>();
+  let editor = false;
+  for (const row of (text ?? "").split(/\r?\n/)) {
+    const line = row.trim();
+    if (line.startsWith("[")) editor = line.toLowerCase() === "[editor]";
+    if (!editor) continue;
+    const match = /^Bookmarks\s*:(.*)$/i.exec(line);
+    if (!match) continue;
+    for (const token of match[1].split(",")) {
+      if (/^\d+$/.test(token.trim()) && Number.isSafeInteger(Number(token))) times.add(Number(token));
+    }
+  }
+  return sortedBookmarks([...times]);
+}
+
+// Previously imported markers absent from the local list were deliberately removed.
+export function mergeBookmarks(source: number[], local: number[], previous: unknown): number[] {
+  const known = new Set(Array.isArray(previous) ? previous : []);
+  return sortedBookmarks([...new Set([...local, ...source.filter(ms => !known.has(ms))])]);
+}

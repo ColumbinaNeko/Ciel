@@ -1,4 +1,4 @@
-/** 时序页：只做时间点 / BPM 校准的单一工作台；SV 编辑已从时序拆出，后续独立成 SV Lab。 */
+/** 时序页：只做时间点 / BPM 校准的单一工作台；SV 工具箱在右侧栏的 SV 页签。 */
 import type { ComponentProps } from "react";
 import { TimingModal } from "./TimingModal";
 import { CoverBackdrop } from "./CoverBackdrop";

@@ -76,7 +76,7 @@ export function useEditorHotkeys(deps: EditorHotkeysDeps) {
           event.altKey || event.ctrlKey || event.metaKey || composing(event)) return;
       const d = depsRef.current;
       if (d.suspended || shortcutOverlayIsOpen() || isTextEntryTarget(event.target)) return;
-      if (event.target instanceof Element && event.target.closest('select, [role="combobox"], [role="spinbutton"]')) return;
+      if (event.target instanceof Element && event.target.closest('[data-sv-curve], select, [role="combobox"], [role="spinbutton"]')) return;
       const target = timelineKeyboardTarget(event.key, d.getCurrentTime(), d.durationMs, event.shiftKey);
       if (target === null) return;
       event.preventDefault();

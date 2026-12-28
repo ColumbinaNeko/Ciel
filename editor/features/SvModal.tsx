@@ -1,5 +1,5 @@
 /** SV 编辑面板：恒定 / 曲线 / 顿挫 / 归一化 / 移除五种写入方式，带区间预览与关键帧编辑。
- *  由 TimingView 内嵌在右侧卡片里；所有写入只作用于传入的内存时间点数组。 */
+ *  现在嵌在右侧栏的 SV 页签里（SetupRail -> inline Modal）；所有写入只作用于传入的内存时间点数组。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MAX_SV, MIN_SV, clampSv, type TimingPoint } from "../types";
 import { formatTime } from "../lib/timing";
@@ -13,7 +13,7 @@ import {
 import { SvPresets } from "../components/ui/SvPresets";
 import { CurveEditor } from "../components/ui/CurveEditor";
 import { Modal } from "../components/ui/Modal";
-import { Button, Field, NumberInput, PrecisionNumberInput, SegmentedControl, Surface, Toggle } from "../components/ui/Controls";
+import { Button, Field, NumberInput, PrecisionNumberInput, SegmentedControl, Toggle } from "../components/ui/Controls";
 import { Dropdown } from "../components/ui/Dropdown";
 import { Menu } from "../components/ui/Menu";
 import { BookmarkIcon } from "../components/ui/Icons";
@@ -269,16 +269,16 @@ export function SvModal({
       open={open} onClose={onClose} title={t("sv.title")} inline={inline} inlineFooter
       width="max-w-2xl" height="h-[38rem]" bodyClassName="px-4 py-4 [scrollbar-gutter:stable] sm:px-5"
       footer={
-        <>
+        <div className="ce-sv-footer">
           <span className="mr-auto self-center text-[11px] text-slate-500">
             {tab === "remove" ? t("sv.removes", { count: replacedCount }) : t("sv.replaces", { count: replacedCount, added: addedCount })}
             {applied && <span className="ml-2 text-emerald-300">{t("timing.applied")} ✓</span>}
           </span>
           <Button variant="accent" disabled={!rangeValid || !!readOnly} onClick={apply}>{tab === "remove" ? t("sv.removeSv") : t("sv.applySv")}</Button>
-        </>
+        </div>
       }
     >
-      <div className="flex min-w-0 flex-col gap-4">
+      <div className="ce-sv-panel flex min-w-0 flex-col gap-4">
         <div className="-mx-1 min-w-0 overflow-x-auto px-1">
           <SegmentedControl className="w-full" value={tab} onChange={(next) => { setTab(next); setApplied(false); }} options={TABS.map((entry) => ({ value: entry.value, label: t(entry.label) }))} />
         </div>
@@ -288,7 +288,7 @@ export function SvModal({
             <span className={LABEL}>{t("sv.range")}</span>
             <InfoTip content={t("sv.rangeInfo")} />
           </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(15rem, 1fr))" }}>
+          <div className="mt-3 grid gap-3 ce-sv-range">
             {rangeField(t("sv.fromMs"), rangeStart, setRangeStart, "from")}
             {rangeField(t("sv.toMs"), rangeEnd, setRangeEnd, "to")}
           </div>
@@ -313,7 +313,7 @@ export function SvModal({
 
           <div className="mt-3 flex flex-col gap-3">
             {tab === "constant" && (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-3 ce-sv-pair">
                 {svField("SV ×", sv, setSv)}
                 <Field stack label={t("nav.presets")}><SvPresets value={sv} onPick={(value) => { setSv(value); setApplied(false); }} /></Field>
               </div>
@@ -322,7 +322,7 @@ export function SvModal({
             {tab === "curve" && (
               <>
                 <CurveEditor keyframes={keyframes} onChange={(kfs) => { setKeyframes(kfs); setApplied(false); }} selected={safeKf} onSelect={setSelectedKf} disabled={!!readOnly} />
-                <div className="grid gap-3 sm:grid-cols-[1fr,1fr,auto] sm:items-end">
+                <div className="grid gap-3 ce-sv-point">
                   <Field stack label={t("sv.kfTime")}>
                     <NumberInput
                       min={rangeStart} max={rangeEnd} step={1} disabled={isEdgeKf} value={Math.round(rangeStart + selectedValue.x * rangeSpan)}
@@ -337,7 +337,7 @@ export function SvModal({
                     onClick={() => { setKeyframes((kfs) => kfs.filter((_, i) => i !== safeKf)); setSelectedKf(Math.max(0, safeKf - 1)); setApplied(false); }}
                   >{t("common.remove")}</Button>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 ce-sv-spacing">
                   <Field stack label={t("sv.shape")} hint={t("sv.shapeHint")}>
                     <Dropdown
                       aria-label={t("sv.shape")} value={matchedPreset ?? ""}
@@ -362,7 +362,7 @@ export function SvModal({
 
             {tab === "stutter" && (
               <>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 ce-sv-triple">
                   {svField(t("sv.peakSv"), peakSv, setPeakSv)}
                   <Field stack label={t("sv.peakLength")}>
                     <NumberInput min={5} max={95} step={5} value={peakPercent} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setPeakPercent(Math.max(5, Math.min(95, v))); setApplied(false); }} />
@@ -379,7 +379,7 @@ export function SvModal({
             )}
 
             {tab === "normalize" && (
-              <Surface className="rounded-lg p-3"><p className="text-xs leading-snug text-slate-300">{t("sv.normalizeNote")}</p></Surface>
+              <p className="text-xs leading-snug text-slate-300">{t("sv.normalizeNote")}</p>
             )}
 
             {tab !== "remove" && (
@@ -391,7 +391,7 @@ export function SvModal({
           </div>
         </section>
 
-        <section className="min-w-0 rounded-lg bg-ink-950 p-3 ring-1 ring-inset ring-white/[0.06]">
+        <section className="min-w-0 border-t border-white/[0.06] pt-4">
           <canvas ref={canvasRef} className="block h-[120px] w-full" />
           <div className="mt-1.5 flex flex-wrap items-center gap-3 text-2xs text-slate-500">
             <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-slate-400/60" />{t("sv.current")}</span>

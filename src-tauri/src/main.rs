@@ -4,6 +4,7 @@
 //! 曲库根目录优先级：命令行参数（`--songs <目录>` 或位置参数）> 环境变量 CIEL_SONGS > 当前工作目录下 debug/Songs。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod relay;
 use std::borrow::Cow;
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
@@ -1540,6 +1541,7 @@ fn main() {
         .manage(ScanState::new())
         .register_uri_scheme_protocol(ASSET_SCHEME, handle_asset)
         .invoke_handler(tauri::generate_handler![
+            relay::ciel_relay,
             ciel_startup_ready,
             ciel_load_library,
             ciel_library_info,

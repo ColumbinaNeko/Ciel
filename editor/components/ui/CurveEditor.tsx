@@ -55,6 +55,7 @@ export function CurveEditor({ keyframes, onChange, selected, onSelect, disabled 
     if (disabled) return;
     e.preventDefault();
     e.stopPropagation();
+    svgRef.current?.focus({ preventScroll: true });
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = { kind, index };
     onSelect(index);
@@ -133,9 +134,9 @@ export function CurveEditor({ keyframes, onChange, selected, onSelect, disabled 
     <svg
       ref={svgRef}
       viewBox={"0 0 " + (W + PAD_X * 2) + " " + (H + PAD_Y * 2)}
-      className={"h-[150px] w-full touch-none select-none rounded-lg border border-ink-500/60 bg-ink-800/60 outline-none " + (disabled ? "opacity-50" : "")}
+      className={"h-[150px] w-full touch-none select-none rounded-lg border border-white/[0.08] bg-white/[0.03] outline-none " + (disabled ? "opacity-50" : "")}
       tabIndex={disabled ? -1 : 0}
-      role="application"
+      role="application" data-sv-curve=""
       aria-label={t("curveEditor.aria")}
       onPointerMove={move}
       onPointerUp={release}

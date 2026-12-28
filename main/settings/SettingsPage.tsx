@@ -211,7 +211,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
                 <kbd className="cs-search-hint">Ctrl F</kbd>
               )}
             </div>
-            <span className="cs-version">Ciel 0.0.1</span>
+            <span className="cs-version">Ciel 1.0.0-alpha.1</span>
           </header>
 
           <div className="cs-body">

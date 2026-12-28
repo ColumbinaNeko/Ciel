@@ -1,3 +1,4 @@
+import type { RelayInput } from "./hooks/useRelay";
 import { ExitDialog } from "../shared/ExitDialog";
 /** Ciel 编辑器壳：把画布 / 时间轴 / 技能分布 / 左右栏 / 传输条组装到媒体单例与曲库数据上。
  *  依赖注入都在这里完成，子模块只拿自己需要的回调与状态。 */
@@ -26,6 +27,7 @@ import { BookmarkPanel, VersionControlPanel } from "./features/SideRailPanels";
 import { AppSidebar, type SidebarEditorData } from "./components/AppSidebar";
 import { DifficultyRail } from "./features/DifficultyRail";
 import { SetupRail } from "./features/SetupRail";
+import { SvModal } from "./features/SvModal";
 import { MapSettingsPanel, type MapSettingsDiff, type MapSettingsMeta } from "./features/MapSettingsPanel";
 import { remapNoteColumns } from "./lib/keyMapping";
 import { registerBuiltinTools, getTool } from "./tools";
@@ -95,6 +97,10 @@ export type EditorShellProps = {
   onSaveSet?: (saved: SongSet, activeFile: string, writes: import("../app/projectRepository").ChartWrite[], base: LibraryBaseline | null) => boolean | void | Promise<boolean | void>;
   /** 同名 folder 是否只有一个来源；有歧义时旧版裸 folder 的 Rate 草稿/书签旧键不回退读取（保留待确认）。 */
   legacyRateDraftsAllowed?: boolean;
+  /** 全局 Relay 的输入源（App 持有）：编辑器挂载期间登记当前文档，退出后 App 切回曲库选中的难度。 */
+  relaySource?: { current: RelayInput };
+  /** 全局 Relay 的改动时间戳（App 持有）：编辑内容变化时写入，驱动 Relay 防抖重发。 */
+  relayChanged?: { current: number };
 };
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
@@ -145,7 +151,7 @@ function formatClock(ms: number): string {
   return String(Math.floor(total / 60000)).padStart(2, "0") + ":" + String(Math.floor(total / 1000) % 60).padStart(2, "0") + "." + String(total % 1000).padStart(3, "0");
 }
 
-export function EditorShell({ onExit, set: songSet = null, diff = null, onSelectDiff, onOpenSettings, onSaveSet, settingsSlot = null, legacyRateDraftsAllowed = true }: EditorShellProps) {
+export function EditorShell({ onExit, set: songSet = null, diff = null, onSelectDiff, onOpenSettings, onSaveSet, settingsSlot = null, legacyRateDraftsAllowed = true, relaySource, relayChanged }: EditorShellProps) {
   const snap = useEditorMedia();
   /** App 设置（编辑器的轨道/时间轴/自动保存等项从这里的持久化偏好看）。 */
   const cielSettings = useCielSettings();
@@ -258,6 +264,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const [timingEdits, setTimingEdits] = useState<Record<string, TimingPoint[]>>({});
   // 右侧谱面设置的字段修改也按文档保存，切换难度/切回不丢。
   const [mapPatches, setMapPatches] = useState<Record<string, { meta: Partial<MapSettingsMeta>; diff: Partial<MapSettingsDiff> }>>({});
+  /** 当前音符选区的时间范围（右侧栏 SV 工具的区间预填/“使用选区”用）；无选区时为 null。 */
+  const [selectionRange, setSelectionRange] = useState<{ start: number; end: number; count: number } | null>(null);
   type DocSnap = DocSnapshot;
   /** 统一文档历史：每份谱面（docTag）一条栈，音符 + 时序 + 预览 + 元数据作为同一个 document 一起快照/回放。 */
   const docHistory = useDocumentHistory();
@@ -743,11 +751,12 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
 
   /* ------------------------- 书签（本机持久化小状态已收在 useEditorBookmarks） ------------------------- */
   const { bookmarks, bookmarkLabels, commitBookmarks, addBookmark, renameBookmark, removeBookmark } =
-    useEditorBookmarks(suite, currentDiff, (n) => t("shell.defaultBookmark", { n }), bookmarkIO, legacyRateDraftsAllowed);
+    useEditorBookmarks(suite, currentDiff, (n) => t("shell.defaultBookmark", { n }), bookmarkIO, legacyRateDraftsAllowed, loadedText);
 
   /* ------------------------- 写入模型回调 / 选区同步 ------------------------- */
   const handleSelectionRange = useCallback((range: { start: number; end: number; count: number; ids: ReadonlySet<string> } | null) => {
     storeRef.current?.setSelection(range?.ids ?? EMPTY_IDS);
+    setSelectionRange(range ? { start: range.start, end: range.end, count: range.count } : null);
   }, []);
   const getSelectionTimestamp = useCallback((): string | null => {
     if (!selection.size) return null;
@@ -1357,6 +1366,19 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     beatmapId: (activeMapPatch?.diff.beatmapId as string | undefined) ?? chart?.beatmapId ?? "",
   };
 
+  // 把当前编辑文档登记为全局 Relay 的输入源；Relay 的开关在 App 主界面，服务不随退出编辑器而停止。
+  useEffect(() => {
+    if (!relaySource) return;
+    relaySource.current = {
+      id: currentDocReady ? docTag : "", serialize: serializeCurrent, background: designBgUrl,
+      time: getCurrentTime, length: totalMs, playing: playingNow,
+    };
+  });
+  useEffect(() => {
+    if (relayChanged) relayChanged.current = Date.now();
+  }, [editState.revision, timingPoints, editedPreview, mapPatches, designAudio, designBg, designVideo,
+    backgroundRemoved, videoRemoved, loadedText, keys, relayChanged]);
+
   /** 文件菜单：把当前编辑结果导出成其它格式（实现见 lib/chartExport）。 */
   async function exportCurrentChart(kind: ChartExportKind): Promise<void> {
     const text = serializeCurrent();
@@ -1489,7 +1511,6 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
               <Button size="sm" variant="ghost" onClick={handleUndo} disabled={!canUndoDoc} title={t("shell.undoTitle")}>{t("shell.undo")}</Button>
               <Button size="sm" variant="ghost" onClick={handleRedo} disabled={!canRedoDoc} title={t("shell.redoTitle")}>{t("shell.redo")}</Button>
               <Menu label={t("nav.file")} items={[
-                { separator: true },
                 { label: t("file.exportOsz"), disabled: !editStore, onClick: () => { void exportCurrentChart("osz"); } },
                 { label: t("file.exportSm"), disabled: !editStore, onClick: () => { void exportCurrentChart("sm"); } },
                 { label: t("file.exportQua"), disabled: !editStore, onClick: () => { void exportCurrentChart("qua"); } },
@@ -1640,12 +1661,13 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                   onDone={() => setLayoutEditing(false)}
                 />
               )}
-              {/* 右：挂在 #map-settings-host 上的 setup rail（谱面设置 / 书签 / 版本） */}
+              {/* 右：挂在 #map-settings-host 上的 setup rail（谱面设置 / 书签 / 版本 / SV） */}
               {!zenMode && (
                 <SetupRail
                   settings={<MapSettingsPanel inline open={railOpen} onClose={() => {}} meta={mapSettingsMeta} diff={mapSettingsDiff} onMetaChange={applyMetaPatch} onDiffChange={applyDiffPatch} onRemapKeys={remapKeyCount} />}
-                  bookmarks={<BookmarkPanel bookmarks={bookmarks} labels={bookmarkLabels} currentTime={() => getCurrentTime()} onChange={(list, labels) => commitBookmarks(list, labels)} />}
+                  bookmarks={<BookmarkPanel bookmarks={bookmarks} labels={bookmarkLabels} onSeek={(ms) => seekTo(ms, "instant")} currentTime={() => getCurrentTime()} onChange={(list, labels) => commitBookmarks(list, labels)} />}
         versions={<VersionControlPanel key={versionStoreKey ?? "none"} storageKey={versionStoreKey ?? "ciel-editor"} onCreate={makeSnapshot} onRestore={restoreSnapshot} refreshTick={versionTick} />}
+                  sv={<SvModal inline open onClose={noop} timingPoints={timingPoints} onTimingPoints={setTimingPoints} getCurrentTime={getCurrentTime} selectionRange={selectionRange} readOnly={!currentDocReady} bookmarks={bookmarks} bookmarkLabels={bookmarkLabels} endMs={Math.max(totalMs, notesEndMs, 1000)} key={docTag} />}
                 />
               )}
                         {activeTab === "design" && (

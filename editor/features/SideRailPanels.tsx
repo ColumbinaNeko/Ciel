@@ -11,10 +11,11 @@ function fmtTime(ms: number): string {
 }
 
 /** Bookmark list inside the right rail: add at the playhead, rename, remove. */
-export function BookmarkPanel({ bookmarks, labels, currentTime, onChange }: {
+export function BookmarkPanel({ bookmarks, labels, currentTime, onSeek, onChange }: {
   bookmarks: number[];
   labels: Record<string, string>;
   currentTime: () => number;
+  onSeek: (ms: number) => void;
   onChange: (bookmarks: number[], labels: Record<string, string>) => void;
 }) {
   const sorted = [...bookmarks].sort((a, b) => a - b);
@@ -37,7 +38,7 @@ export function BookmarkPanel({ bookmarks, labels, currentTime, onChange }: {
             const key = String(ms);
             return (
               <div key={key} className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.04] px-2.5 py-1.5">
-                <span className="w-16 shrink-0 font-mono text-[11px] tabular-nums text-slate-400">{fmtTime(ms)}</span>
+                <button type="button" onClick={() => onSeek(ms)} className="w-16 shrink-0 font-mono text-[11px] tabular-nums text-accent hover:underline">{fmtTime(ms)}</button>
                 <input
                   value={labels[key] ?? ""}
                   placeholder={t("bookmark.namePlaceholder")}

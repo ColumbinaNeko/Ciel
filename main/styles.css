@@ -542,3 +542,9 @@ html.desktop-titlebar .ce-root { top: 32px; }
   .ciel-main[data-performance="off"] :is(.cm-chip, .cm-action, .cm-ctrl):enabled:active { scale: .97; }
   .ciel-main[data-performance="off"] :is(.cm-chip, .cm-action, .cm-ctrl) { transition: background-color 140ms ease, color 140ms ease, scale 90ms ease; }
 }
+
+/* 主界面左侧栏的全局 Relay 开关：开启常亮绿点，24050 被占时黄点提示仅 24100。 */
+.ciel-main .cm-relay.cm-relay-on { color: #6ee7b7; }
+.ciel-main .cm-relay.cm-relay-on > span:first-child { color: #34d399; }
+.ciel-main .cm-relay.cm-relay-warn { color: #fcd34d; }
+.ciel-main .cm-relay.cm-relay-warn > span:first-child { color: #fbbf24; }

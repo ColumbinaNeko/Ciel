@@ -10,17 +10,20 @@
 
 ---
 
-## 关于 Ciel
+## 快速使用（推荐）
 
-Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：它把本机的 osu! 曲库（`Songs` 目录）读进来，让浏览、整理、试听、改谱、导出一气呵成。桌面版基于 **Tauri 2 + React + TypeScript**，同时保留一套用于开发和预览的 **Web 版**。
+Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：读取本机 osu! 的 `Songs` 曲库，用来看谱、听歌、改谱和转换格式。桌面版基于 **Tauri 2 + React + TypeScript**，另有一套供开发与预览的 Web 版。曲库、项目与设置都保存在本机，不需要账号，也不依赖云端服务。当前版本 `1.0.0-alpha.1`，仍在持续开发中。
 
-曲库、项目与设置都保存在本机，不需要账号，也不依赖云端服务。当前版本为 `0.0.1`，仍在持续开发中。
+### 运行
 
----
+1. **系统要求**：Windows 10/11，需要 WebView2 Runtime（Windows 11 自带；Windows 10 通常随 Edge 已安装）。
+2. **直接运行 `ciel.exe`**：目前只分发单个可执行文件，没有安装包。双击即可，不需要 Node.js 或 Rust。
+3. **选择曲库**：第一次打开若曲库为空或提示失败，点曲库标题右侧的「更换目录」，选中你的 osu! `Songs` 文件夹（例如 `C:\Users\<你>\AppData\Local\osu!\Songs`）；选一次后会记住。想先用仓库自带的测试谱面试手，可以选 `debug/Songs`（三套：Theoi、AIZO、How To Play Jumpstream）。
+4. 目前没有代码签名，首次运行可能被 SmartScreen 提示，选择「仍要运行」即可。
 
-## 功能
+### 能做什么
 
-### 曲库
+**曲库**
 
 - **多视图浏览**：谱面集、艺术家、歌单、最近播放、最近编辑；支持搜索、键数/收藏等筛选、多种排序与列表/紧凑/网格布局。
 - **本地曲库扫描**：读取本地 osu! `Songs` 目录；Rust 后台线程分批扫描并缓存结果，启动直接读缓存，手动「重新扫描」时按文件指纹做增量刷新。
@@ -28,7 +31,7 @@ Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：它把本机的 
 - **整理与记录**：收藏、歌单与歌单详情；最近播放（按音频去重）和最近编辑；右侧检查器快速查看曲目信息。
 - **曲库导入**：可直接拖入 `.osu` 文件；支持切换曲库目录并记住上次选择。
 
-### 谱面编辑器
+**谱面编辑器**
 
 - **三个工作视图**：
   - **编辑**：mania 画布、音符工具与底部时间轴/播放控制；
@@ -46,11 +49,28 @@ Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：它把本机的 
 - **设计资源持久化**：替换的背景、音频、视频随曲目保存并在重新打开时恢复；以 set 为单位作用于整套谱面。
 - **保存**：桌面端确认来源后，将谱面和替换的资源一起写回原曲目目录，新增 Rate 难度单独生成文件。检测到外部修改时会停止写回，写入中途失败会尝试回滚。Web 版、本地项目或无法确认原曲库时保存为本地项目。保存前请查看弹窗中的目标位置。
 
-### 项目与格式
+**项目与格式**
 
 - **项目页**：新建项目、导入谱面包、把多套谱面合成一套，或按时间轴拼接成马拉松谱面。
 - **导入**：`.osu`、`.osz`、StepMania `.sm`、Quaver `.qua`、Malody `.mc`，以及项目级 `.mcz` / `.qp` / `.zip`。
 - **导出**：`.osu`、`.osz`、StepMania `.sm`、Quaver `.qua`、Malody `.mc` 等，可导出整套谱面的多个难度。
+
+### Ciel Relay（桌面版 · 本地谱面数据服务）
+
+Ciel Relay 和 [tosu](https://github.com/tosuapp/tosu) 是同一类东西：在本机开一个服务，用 tosu 那套 WebSocket/HTTP 接口，把当前谱面信息提供给外部程序读取。区别在于数据来源不同——tosu 从 osu! 游戏里读，Ciel Relay 从 Ciel 自己读，所以不用开 osu! 或 tosu。**目前只实际接入并试过 MMA（osumania_map_analyser，mania 谱面分析/叠加工具）这一个实例**，其它号称兼容 tosu 的客户端还没测过，不保证能用。
+
+**怎么用**
+
+1. 先退出 tosu 和 osu!（避免占用 `24050`，也避免 MMA 的自动模式优先去读 osu! 原生内存）。在主界面左侧栏点 `Relay`，亮起绿色 `● Relay` 后启动原版 MMA 桌面壳即可；MMA 默认连 `localhost:24050`，不用改配置。
+2. 曲库中它共享你当前选中的难度；进入编辑器后自动换成当前编辑文档（含未保存修改）；回到曲库又换回选中的难度。Relay 跨页面一直开着，再点一次侧栏按钮才会关；每次启动 Ciel 默认关闭。
+3. Ciel 监听 `127.0.0.1:24100`，`24050` 空闲时也一起监听（tosu 的默认端口）。若 `24050` 被别的程序占了，侧栏按钮会变黄并在右侧标出 `24100`——要么关掉占用端口的程序后重新开 Relay，要么把 MMA 的 wsEndpoint 改成 `127.0.0.1:24100`。
+
+**它提供什么**
+
+- `ws://<host>/websocket/v2`：约每 90ms 推送一次 tosu v2 格式的状态帧；`GET /json/v2` 取同一份 JSON。
+- `GET /files/beatmap/file`：当前 `.osu` 文本（编辑器里是内存中未保存的版本）；`GET /files/beatmap/background`：当前背景的 JPEG 预览（缩到 1280×720 以内）。
+- 内容只覆盖选图/编辑场景的谱面信息：歌名、难度、对象数、时序时间、实时播放位置、背景等。不提供成绩、判定、音频文件或远程控制；tosu 的 `/websocket/commands` 命令通道没有实现（MMA 会去请求它，控制台里会有个 404，但不影响读谱）。
+- 只监听 `127.0.0.1`；带 Origin 的浏览器请求只放行本机 http(s) 页面，`file://` 页面会被拒绝。开启期间本机其它程序能读到你当前打开的谱面，不共享时请关掉。
 
 ### 数据与备份
 
@@ -60,7 +80,9 @@ Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：它把本机的 
 
 ---
 
-## 技术栈
+## 开发
+
+### 技术栈
 
 | 层 | 选型 |
 | --- | --- |
@@ -72,14 +94,10 @@ Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：它把本机的 
 | 数据打包 | JSZip、js-yaml |
 | 运行平台 | Windows 10/11 桌面版（需要 WebView2 Runtime）；Web 版供开发/预览 |
 
----
-
-## 快速开始
-
 ### 环境要求
 
 - Node.js 18+（建议 20 或 22+）
-- 桌面端还需要 Rust 1.77.2+ 与 Windows 上 Tauri 的构建依赖（WebView2、MSVC 或 MinGW 均可）
+- Rust 1.77.2+ 与 Windows 上 Tauri 的构建依赖（WebView2；MSVC 或 MinGW 工具链均可）
 
 ### 安装与启动
 
@@ -89,20 +107,20 @@ npm install
 # Web 开发版（Vite dev server，默认 http://localhost:5174/）
 npm run dev:web
 
-# 桌面开发版
+# 桌面开发版（Tauri dev）
 npm run dev:desktop
 ```
 
-仓库已包含三套测试谱面。Web 开发服务器和预览服务器通过 Vite 读取 `debug/Songs/`，无需配置个人曲库。测试与数据隔离步骤见[开发与验证流程](docs/WORKFLOW.md)。
+仓库自带三套测试谱面。Web 开发服务器和预览服务器通过 Vite 读取 `debug/Songs/`，无需配置个人曲库。测试与数据隔离步骤见[开发与验证流程](docs/WORKFLOW.md)。
 
 ### 构建
 
 ```bash
 npm run build          # 类型检查 + 构建 Web 前端到 dist/
-npm run build:desktop  # 构建桌面 release → src-tauri/target/release/ciel.exe
+npm run build:desktop  # 桌面 release → src-tauri/target/release/ciel.exe
 ```
 
-当前桌面配置只输出单个 `ciel.exe`（`bundle.active = false`），前端资源已嵌入；需要安装包时可在 `tauri.conf.json` 打开 bundle 后再执行 `tauri build`。
+当前桌面配置只输出单个 `ciel.exe`（`bundle.active = false`），前端资源已嵌入；需要安装包时先在 `src-tauri/tauri.conf.json` 打开 bundle 后再执行 `tauri build`。
 
 ### 测试与检查
 
@@ -110,7 +128,7 @@ npm run build:desktop  # 构建桌面 release → src-tauri/target/release/ciel.
 npm run check:core      # 核心逻辑、队列、MediaService
 npm run check:formats   # osu!/SM/Quaver/Malody 解析与序列化
 npm run check:mapcheck  # 谱面检查
-npm run check:i18n      # 中英文案完整性
+npm run check:i18n      # 中英文案完整性与引用
 node scripts/check-audit.mjs  # 审计回归
 npx tsc --noEmit
 npx vite build
@@ -120,9 +138,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --release
 cargo test --manifest-path crates/ciel-bpm/Cargo.toml --release
 ```
 
----
-
-## 项目结构
+### 项目结构
 
 ```text
 Ciel/
@@ -145,16 +161,12 @@ Ciel/
 
 更多开发约定见 [开发、验证与审核流程](docs/WORKFLOW.md)。
 
----
+### 当前状态
 
-## 当前状态
-
-- 版本：`0.0.1`，开发中。
+- 版本：`1.0.0-alpha.1`，开发中。
 - 平台：Windows 桌面版（Tauri 2）；Web 版用于开发与预览。
 - 尚未配置安装包打包与代码签名；直接分发 `ciel.exe` 时需要目标机器安装 WebView2 Runtime，且可能触发系统 SmartScreen 提示。
 - 仍在完善的方向包括：SV 工具与更完整的时序编辑、Web 端持久化容量与可靠性、更多界面与格式细节。
-
-欢迎试用与反馈，一起把 Ciel 打磨成顺手的 mania 写谱工具。
 
 ---
 
