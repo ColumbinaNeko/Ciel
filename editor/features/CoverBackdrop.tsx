@@ -43,6 +43,8 @@ export function CoverBackdrop({ url, dimBackground = 0, backgroundBlur = 0, extr
       [tx, ty] = targetFor(e.clientX, e.clientY);
     };
     window.addEventListener("pointermove", move, { passive: true, capture: true });
+    let paintedX = NaN, paintedY = NaN, paintedDpr = 0;
+    let paintedImage: HTMLImageElement | null = null;
     const tick = (now: number) => {
       if (!live) return;
       const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
@@ -59,7 +61,17 @@ export function CoverBackdrop({ url, dimBackground = 0, backgroundBlur = 0, extr
       const rect = canvas.getBoundingClientRect();
       const targetW = Math.max(1, Math.round(rect.width * dpr));
       const targetH = Math.max(1, Math.round(rect.height * dpr));
-      if (canvas.width !== targetW || canvas.height !== targetH) {
+      const resized = canvas.width !== targetW || canvas.height !== targetH;
+      if (!resized && paintedImage === image && paintedDpr === dpr &&
+          Math.abs(x - paintedX) < 0.05 && Math.abs(y - paintedY) < 0.05) {
+        raf = requestAnimationFrame(tick);
+        return;
+      }
+      paintedImage = image;
+      paintedDpr = dpr;
+      paintedX = x;
+      paintedY = y;
+      if (resized) {
         canvas.width = targetW;
         canvas.height = targetH;
       }

@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
 const dir = mkdtempSync(join(tmpdir(), "ciel-audit-check-"));
 const root = new URL("../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-esbuild.buildSync({ entryPoints: [root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
+esbuild.buildSync({ entryPoints: [root + "editor/lib/editorClock.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
 const railLabels = await import(pathToFileURL(join(dir, "difficultyRail.js")).href);
 const oe = await import(pathToFileURL(join(dir, "osuEdit.js")).href);
 const os = await import(pathToFileURL(join(dir, "osu.js")).href);
@@ -383,6 +383,33 @@ ok(vZh.includes('"rate.audioWarning"') && vEn.includes('"rate.audioWarning"') &&
 const projActionsSrc = readFileSync(root + "main/mapping/useProjectActions.ts", "utf8");
 ok(projActionsSrc.includes("const parsed = parseOsuFile(entry.name, rawText);") && projActionsSrc.includes("text: rawText") && projActionsSrc.includes("entry = byPath.get(rel) ?? uniqueByBase(baseNameOf(clean));") && projActionsSrc.includes("return hit && hit.count === 1 ? hit.entry : undefined;") && !projActionsSrc.includes("parseOsuChart(rawText)"), "zip import keeps native .osu text verbatim with mania-only validation and resolves assets by relative path before a unique base-name fallback");
 // ---- P1-11（前端部分）：设计读取按类型取消旧请求并提示失败；视频偏移可为负 ----
+const { presentationOrder } = await import(pathToFileURL(join(dir, "avcOrder.js")).href);
+// Progressive AVC, 4 frame-number bits and 6 POC bits, decode sequence I P B.
+const avcKey = Uint8Array.from([0,0,1,103,100,0,31,172,217,64,80,5,187,1,16,0,0,1,101,225,0]);
+const avcFrames = [avcKey, Uint8Array.from([0,0,1,65,226,32]), Uint8Array.from([0,0,1,1,228,16])];
+const avcResult = presentationOrder([...avcFrames, ...avcFrames]);
+ok(avcResult.order.join() === "0,2,1,3,5,4" && avcResult.keys.has(3), "AVI timestamps follow AVC display order and reset at IDR");
+ok(presentationOrder([new Uint8Array(),avcFrames[1]]).order.join() === "0,1", "unrecognized AVC header preserves input order");
+const { parseStoryboard, sample } = await import(pathToFileURL(join(dir, "script.js")).href);
+const board = parseStoryboard(
+  '[Variables]\n$img=bg.jpg\n[Events]\nSprite,Foreground,Centre,"$img",320,240\n F,0,0,1000,0,1\n M,0,0,1000,0,0,640,480\n R,0,0,1000,0,2\n P,0,200,800,A',
+  '[Events]\nAnimation,Background,TopLeft,"ring.png",0,0,3,100,LoopOnce\n L,100,2\n  F,0,0,500,1,0\n  V,0,0,,2,3\n  C,0,0,,255,100,0\n  P,0,0,,H'
+);
+const [anim, sprite] = board.objects;
+ok(board.objects.length === 2 && sprite.path === "bg.jpg" && anim.ox === 0, "merge storyboard layers and substitute variables");
+const mid = sample(sprite,500);
+ok(mid.alpha === .5 && mid.x === 320 && mid.y === 240 && mid.angle === 1 && mid.additive, "storyboard transform and timed additive blend");
+ok(!sample(sprite,900).additive && sample(sprite,200).x === 128 && !sample(sprite,1001), "seek backwards and expire sprite");
+const repeated = sample(anim,850);
+ok(repeated.path === "ring2.png" && repeated.alpha === .5 && repeated.sx === -2 && repeated.sy === 3 && repeated.color[1] === 100, "animation hold, loop, flip and tint");
+ok(!parseStoryboard('[Events]\nSprite,Background,Centre,"../escape.png",0,0\n F,0,0,1,1').objects.length, "reject traversal in sprite paths");
+ok(!parseStoryboard("[Events]\n//Storyboard Layer 0 (Background)").objects.length, "empty template has no storyboard");
+const { chartVideo } = await import(pathToFileURL(join(dir, "chartVideo.js")).href);
+const numericVideo = '[Events]\n1,-750,"clips/a,b.mp4",0,0\n[HitObjects]\n1,2,3,4,5';
+ok(chartVideo(numericVideo)?.name === "clips/a,b.mp4" && chartVideo(numericVideo)?.offsetMs === -750, "numeric video with quoted comma and negative offset");
+ok(chartVideo("[Events]\nVideo,240,clip.avi")?.offsetMs === 240, "unquoted video event");
+ok(!chartVideo('[Events]\nVideo,0,"../x.mp4"') && !chartVideo('[HitObjects]\n1,2,3,4,5'), "reject video traversal and unrelated sections");
+ok(oe.removeVideoEvents(numericVideo) === "[Events]\n[HitObjects]\n1,2,3,4,5" && !oe.writeVideoEvent(numericVideo,"new.mp4",0).includes("a,b"), "replace numeric video only within Events");
 ok(oe.writeVideoEvent(src, "v.mp4", -500).includes('Video,-500,"v.mp4"'), "video event offset keeps negative values instead of clamping to zero");
 ok(editSrc2.includes("const designReadSeqRef = useRef({ audio: 0, background: 0, video: 0 });") && editSrc2.includes("if (seq !== designReadSeqRef.current.video) return;") && editSrc2.includes("reportDesignReadFailed") && editSrc2.includes("shell.designReadFailed") && editSrc2.includes("designReadSeqRef.current.background += 1; setDesignBg(null)"), "design asset reads cancel stale requests per asset type, invalidate on remove/revert, and report read failures");
 ok(vZh.includes('"shell.designReadFailed"') && vEn.includes('"shell.designReadFailed"'), "design read failure copy exists in zh and en");
@@ -729,6 +756,43 @@ ok(relayHookSrc.includes("rate: 1") && !/current\.rate/.test(relayHookSrc) && !/
 ok(/useRelay\(relaySource/.test(relayAppSrc) && relayAppSrc.includes("loadChartFor(activeSet.source") && relayAppSrc.includes("relaySource.current = libRelayInput") && (relayAppSrc.match(/\{relayNav\}/g) || []).length === 2 && relayAppSrc.includes("relay.startDetail") && relayAppSrc.includes("cielSettings.relayPort"), "App owns the global relay: main-interface sidebar button plus library selection publisher");
 ok(!relayEditorSrc.includes("useRelay(") && !relayEditorSrc.includes("relay.toggle") && relayEditorSrc.includes("relaySource.current = {") && relayEditorSrc.includes("relayChanged.current = Date.now()"), "EditorShell only registers its live document as relay source and no longer owns the relay button");
 ok(relayHookSrc.includes("previewing = true") && relayHookSrc.includes("!previewing && current.id") && relayHookSrc.includes("image: pendingImage") && relayHookSrc.includes("pendingImage = undefined"), "relay holds the chart frame until the background preview settles so MMA fetches bg on its one-shot identity change");
+// ---- 编辑器时钟：媒体快照到达即对齐，避免 0~300ms 的偏差长期滞留（画布看起来比音乐晚） ----
+const clockLib = await import(pathToFileURL(join(dir, "editorClock.js")).href);
+const ec = clockLib.createEditorClock(1000, 0);
+clockLib.readEditorClock(ec, 0);
+clockLib.syncEditorClock(ec, 1000, true, 1, 0);
+ok(clockLib.readEditorClock(ec, 100) === 1100, "editor clock extrapolates between media snapshots");
+clockLib.syncEditorClock(ec, 1180, true, 1, 100);
+ok(clockLib.readEditorClock(ec, 100) === 1180 && clockLib.readEditorClock(ec, 200) === 1280, "editor clock realigns on every new snapshot so a small lag does not linger");
+clockLib.syncEditorClock(ec, 1180, true, 1, 200);
+ok(clockLib.readEditorClock(ec, 300) === 1380, "an unchanged snapshot keeps extrapolating without losing time");
+clockLib.syncEditorClock(ec, 1500, false, 1, 300);
+ok(clockLib.readEditorClock(ec, 999) === 1500, "paused editor clock reports the snapshot position");
+clockLib.syncEditorClock(ec, 1500, true, 2, 300);
+ok(clockLib.readEditorClock(ec, 400) === 1700, "a playback-rate change realigns and runs at the new rate");
+const clockHookSrc = readFileSync(root + "editor/hooks/useEditorClock.ts", "utf8");
+ok(clockHookSrc.includes("syncEditorClock(clockRef.current") && clockHookSrc.includes("readEditorClock(clockRef.current") && !clockHookSrc.includes("> 300"), "useEditorClock goes through the realigning pure clock");
+// ---- 波形缓存：完整 PCM 只保留最近一首，切歌后旧的 AudioBuffer 不再滞留 ----
+const waveformMod = await import(pathToFileURL(join(dir, "waveform.js")).href);
+const oldWindow = globalThis.window, oldFetch = globalThis.fetch;
+let waveformFetches = 0;
+globalThis.window = { AudioContext: class { async decodeAudioData() { return { length: 8, duration: 0.5, numberOfChannels: 2, getChannelData: () => new Float32Array(8) }; } async close() {} } };
+globalThis.fetch = async () => { waveformFetches++; return { ok: true, arrayBuffer: async () => new ArrayBuffer(16) }; };
+try {
+  await waveformMod.decodeWaveform("https://example.invalid/a.mp3", 4);
+  await waveformMod.decodeWaveform("https://example.invalid/a.mp3", 4);
+  ok(waveformFetches === 1, "waveform cache still reuses the current audio");
+  await waveformMod.decodeWaveform("https://example.invalid/b.mp3", 4);
+  await waveformMod.decodeWaveform("https://example.invalid/a.mp3", 4);
+  ok(waveformFetches === 3, "waveform cache evicts the previous audio's full PCM after switching songs");
+  const wf = await waveformMod.decodeWaveform("https://example.invalid/a.mp3", 4);
+  ok(wf && wf.peaks.length === 4 && wf.buffer && wf.durationMs === 500, "waveform decode still returns peaks and the decoded buffer");
+} finally {
+  globalThis.window = oldWindow;
+  globalThis.fetch = oldFetch;
+}
+const waveformSrc = readFileSync(root + "media/waveform.ts", "utf8");
+ok(waveformSrc.includes("MAX_CACHE_ENTRIES = 1") && waveformSrc.includes("cache.delete(oldest)") && waveformSrc.includes("cache.delete(key)"), "waveform PCM cache is bounded to the most recent audio");
 rmSync(dir, { recursive: true, force: true });
 if (fail) { console.error("check:audit " + pass + " passed, " + fail + " failed"); process.exit(1); }
 console.log("check:audit " + pass + " passed, 0 failed");

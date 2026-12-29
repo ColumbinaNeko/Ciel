@@ -1,4 +1,5 @@
 /** 桌面端窗口操作；纯 Web 下为空操作。 */
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isDesktop } from "./capabilities";
 
 /**
@@ -8,7 +9,6 @@ import { isDesktop } from "./capabilities";
 export async function destroyDesktopWindow(): Promise<boolean> {
   if (!isDesktop()) return false;
   try {
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
     await getCurrentWindow().destroy();
     return true;
   } catch (error) {

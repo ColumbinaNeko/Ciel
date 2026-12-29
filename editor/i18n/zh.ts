@@ -612,7 +612,11 @@ export const zh: Record<string, string> = {
   "design.setWideScope": "音频、背景、视频由整套谱面共用，保存 / 导出同步到所有难度。",
   "design.showPanel": "展开面板",
   "design.hidePanel": "收起面板",
+  "design.videoFailed": "找不到视频或格式不受支持，已显示背景图。",
   "design.noVideo": "未放入",
 
+  "design.showVideo": "显示视频",
+  "design.storyboard": "故事板",
+  "design.storyboardPartial": "部分指令或素材未能预览",
   "design.backgroundVideo": "背景视频",
 };

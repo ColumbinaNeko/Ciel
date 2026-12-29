@@ -1,3 +1,5 @@
+import { useStoryboard } from "./storyboard/useStoryboard";
+import { useChartVideo } from "./hooks/useChartVideo";
 import type { RelayInput } from "./hooks/useRelay";
 import { ExitDialog } from "../shared/ExitDialog";
 /** Ciel 编辑器壳：把画布 / 时间轴 / 技能分布 / 左右栏 / 传输条组装到媒体单例与曲库数据上。
@@ -1119,8 +1121,22 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const diffName = currentDiff?.name?.trim() || (chart?.version.trim() ?? "") || t("status.unnamed");
   const title = suite?.title?.trim() || chart?.title?.trim() || t("shell.noSongOpen");
   const artist = suite?.artist?.trim() || chart?.artist?.trim() || "";
+  const storyboard = useStoryboard(suiteSourceKind === "library" ? folder : "", suiteLibraryId, loadedText);
+  const previewVideo = useChartVideo(
+    !videoRemoved && suiteSourceKind === "library" ? loadedText : null,
+    folder, suiteLibraryId, videoRemoved ? null : designVideo,
+  );
   const bgUrl = assetUrl(currentDiff?.bg || suite?.cover || "");
   // “移除”= 当前设计页不显示背景/视频且保存时删掉 .osu 引用；“还原”= 回到打开时已保存的基线（未保存过设计资源时即原谱资源）。
+  // Let the compositor present each decoded frame once, behind both canvases.
+  const videoStage = useRef<HTMLDivElement>(null);
+  const editingVideo = activeTab === "design" ? null : previewVideo.element;
+  useEffect(() => {
+    if (!editingVideo || !videoStage.current) return;
+    editingVideo.className = "h-full w-full object-cover";
+    videoStage.current.appendChild(editingVideo);
+    return () => editingVideo.remove();
+  }, [editingVideo]);
   const designBgUrl = backgroundRemoved ? "" : (designBg?.url ?? bgUrl);
   const theme = useCoverTheme(designBgUrl, cielSettings.accentMode === "auto", cielSettings.performanceMode);
   const fileLabel = (url: string | null | undefined, fallback: string): string => {
@@ -1402,8 +1418,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
       const missingMedia = await exportChartText(kind, text, title, diffName, {
         audioUrl: designAudio?.url ?? expectedTrack?.audioUrl ?? null,
         bgUrl: designBgUrl || null,
-        videoUrl: designVideo?.url ?? null,
-        videoName: designVideo?.name ?? null,
+        videoUrl: previewVideo.clip?.url ?? null,
+        videoName: previewVideo.clip?.name ?? null,
         sampleUrls,
       });
       if (missingMedia.length) setNotice({ title: t("nav.file"), body: t("shell.exportMissingMedia", { files: missingMedia.join(", ") }) });
@@ -1527,6 +1543,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
           {/* 中间：画布 + 传输条 + 技能分布/时间轴卡片 + 状态条 */}
           <main className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <div className="relative isolate flex min-h-0 w-full flex-1">
+              <div ref={videoStage} aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden"
+                style={editingVideo && settings.backgroundBlur > 0 ? { filter: "blur(" + settings.backgroundBlur + "px)" } : undefined} />
               <ManiaEditor
                 notes={notes}
                 keyCount={keys}
@@ -1539,6 +1557,10 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 isPlaying={playingNow}
                 seekSignal={seekSignal}
                 backgroundUrl={designBgUrl || null}
+                storyboard={storyboard.scene}
+                designVisible={activeTab === "design"}
+                videoElement={previewVideo.element}
+                videoOffsetMs={previewVideo.clip?.offsetMs}
                 backgroundKey={designBgUrl || null}
                 backgroundStage={referenceActive ? { share: 0.535, part: 0 } : undefined}
                 dimBackground={settings.dimBackground}
@@ -1601,6 +1623,10 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                         isPlaying={playingNow}
                         seekSignal={seekSignal}
                         backgroundUrl={designBgUrl || null}
+                        storyboard={storyboard.scene}
+                        designVisible={activeTab === "design"}
+                        videoElement={previewVideo.element}
+                        videoOffsetMs={previewVideo.clip?.offsetMs}
                         backgroundKey={designBgUrl || null}
                         backgroundStage={{ share: 0.535, part: 1 }}
                         dimBackground={settings.dimBackground}
@@ -1685,8 +1711,15 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 onRevertBackground={revertDesignBackground}
                 canRevertBackground={canRevertBackground}
                 onExportBackground={() => { void exportDesignBackground(); }}
-                video={designVideo ? { name: designVideo.name, url: designVideo.url } : null}
-                videoOffsetMs={designVideo?.offsetMs ?? 0}
+                storyboardState={storyboard}
+                storyboardTime={() => getCurrentTime() * timeScale}
+                videoEnabled={previewVideo.enabled}
+                onVideoEnabled={previewVideo.setEnabled}
+                video={previewVideo.clip}
+                videoElement={previewVideo.element}
+                videoFailed={previewVideo.failed}
+                videoOffsetMs={previewVideo.clip?.offsetMs ?? 0}
+                originalVideo={!designVideo}
                 onVideoFile={pickDesignVideo}
                 onClearVideo={removeDesignVideo}
                 onRevertVideo={revertDesignVideo}

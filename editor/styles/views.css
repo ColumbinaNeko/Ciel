@@ -122,7 +122,14 @@
   opacity: 1;
   transform: scaleX(1);
 }
-:where(.ce-root) .ce-top-tab:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: -4px; border-radius: 6px; }
+.ce-root .ce-top-tab:focus { outline: none; }
+.ce-root .ce-top-tab:focus-visible {
+  color: rgb(var(--ce-slate-100));
+  background: rgb(var(--ce-accent-rgb) / 16%);
+}
+@media (forced-colors: active) {
+  .ce-root .ce-top-tab:focus-visible { outline: 2px solid Highlight; outline-offset: -4px; }
+}
 
 /* 时序工作台：两张浮卡（左时间点 / 右 BPM 测量）盖在封面背景上，沿用设计页的玻璃语言。 */
 :where(.ce-root) .timing-sheet {
@@ -176,3 +183,5 @@
 :where(.ce-root) .design-view .app-card-rail .text-slate-500 { color: rgb(203 213 225 / 0.75); }
 .ce-root .ce-reference-pane { opacity: .85; }
 .ce-root[data-zen="on"] .ce-editor-head:not(:hover):not(:focus-within) { opacity: .72; }
+
+.design-video-stage:not(:has(video:not([hidden]))) + .design-video-shade { display: none; }

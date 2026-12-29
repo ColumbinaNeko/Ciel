@@ -1185,6 +1185,7 @@ struct LibraryAssetWrite {
 }
 
 mod library_save;
+mod storyboard;
 
 /// 读取曲目目录下单个 .osu 的文本；拒绝路径穿越与经符号链接逃出曲库。
 #[tauri::command]
@@ -1570,6 +1571,7 @@ fn main() {
             ciel_load_library,
             ciel_library_info,
             ciel_load_chart,
+            storyboard::ciel_load_storyboard,
             library_save::ciel_library_baseline,
             library_save::ciel_save_library_project,
             ciel_scan_start,

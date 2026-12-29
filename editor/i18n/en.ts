@@ -609,7 +609,11 @@ export const en: Record<string, string> = {
   "design.setWideScope": "Audio, background and video are shared by the whole set and synced to every difficulty on save/export.",
   "design.showPanel": "Show panel",
   "design.hidePanel": "Hide panel",
+  "design.videoFailed": "Video missing or unsupported. Showing the background image.",
   "design.noVideo": "None",
 
+  "design.showVideo": "Show video",
+  "design.storyboard": "Storyboard",
+  "design.storyboardPartial": "Some commands or assets could not be previewed",
   "design.backgroundVideo": "Background video",
 };

@@ -1,3 +1,4 @@
+import { chartVideo } from "./chartVideo";
 /** 编辑器文件菜单的导出逻辑（纯文件层，不依赖 React）：.osu 文本 → .osz / .sm / .qua / .mc 并触发下载。 */
 import { parseOsuChart, chartToSmSet, chartToQua, chartToMalody } from "../../shared/convert";
 
@@ -57,7 +58,7 @@ export async function exportChartText(kind: ChartExportKind, text: string, fallb
     };
     await put(text.match(/^AudioFilename[ \t]*:([^\r\n]*)/mi)?.[1].trim() ?? "", assets.audioUrl);
     await put(text.match(/^\s*0\s*,\s*0\s*,\s*"([^"]+)"/m)?.[1] ?? "", assets.bgUrl);
-    await put(text.match(/^\s*Video\s*,[^,]*,\s*"([^"]+)"/mi)?.[1] || assets.videoName || "", assets.videoUrl);
+    await put(chartVideo(text)?.name || assets.videoName || "", assets.videoUrl);
     for (const [name,url] of Object.entries(assets.sampleUrls ?? {})) await put(name, url);
     downloadBlobFile(stem + ".osz", await zip.generateAsync({ type: "blob" }));
     return missing;

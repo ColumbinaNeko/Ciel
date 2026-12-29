@@ -45,7 +45,9 @@ export type ManiaEditorProps = {
   backgroundStage?: { share: number; part: 0 | 1 };
   /** 不画背景垫底；双栏视图在外层统一铺图。 */
   transparentBackground?: boolean;
-  videoUrl?: string | null;
+  storyboard?: import("../storyboard/scene").Storyboard | null;
+  designVisible?: boolean;
+  videoElement?: HTMLVideoElement | null;
   videoOffsetMs?: number;
   playbackRate?: number;
   /** 谱面时间相对原始音频的倍率：波形分桶、视频时间都要先换算。 */

@@ -307,7 +307,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
   const backdropBornAtRef = useRef(0);
   const driftRef = useRef({ x: 0, y: 0, goalX: 0, goalY: 0 });
   const sideInsetRef = useRef(0);
-  const clipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const videoSeekRevision = useRef<number | undefined>(undefined);
   const videoTargetRef = useRef<number | null>(null);
   const skinColumnsRef = useRef<ColumnRender[]>([]);
   const skinStageArtRef = useRef<StageRender | null>(null);
@@ -347,7 +347,11 @@ export function ManiaEditor(props: ManiaEditorProps) {
   // 于是在设置面板里改的数值也能立刻在画布上生效。
   useEffect(() => {
     invalidate();
-  }, [props.waveformTransparency, props.dimBackground, props.backgroundBlur, invalidate]);
+  }, [props.designVisible, props.waveformTransparency, props.dimBackground, props.backgroundBlur, invalidate]);
+  useEffect(() => {
+    invalidate();
+    return props.storyboard?.subscribe(invalidate);
+  }, [props.storyboard, invalidate]);
 
   const frameClockRef = useRef(
     props.smoothScrolling === false
@@ -949,35 +953,21 @@ export function ManiaEditor(props: ManiaEditorProps) {
   /* ------------------------------ 视频帧 ------------------------------ */
 
   useEffect(() => {
-    if (!props.videoUrl) {
-      clipVideoRef.current = null;
-      videoTargetRef.current = null;
-      return;
-    }
-    const video = document.createElement("video");
-    video.src = props.videoUrl;
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = "auto";
+    const video = props.videoElement;
+    videoTargetRef.current = null;
+    invalidate();
+    if (!video) return;
     const onSeeked = () => {
       videoTargetRef.current = null;
       invalidate();
     };
     video.addEventListener("loadeddata", invalidate);
     video.addEventListener("seeked", onSeeked);
-    clipVideoRef.current = video;
     return () => {
       video.removeEventListener("loadeddata", invalidate);
       video.removeEventListener("seeked", onSeeked);
-      video.pause();
-      video.removeAttribute("src");
-      video.load();
-      if (clipVideoRef.current === video) {
-        clipVideoRef.current = null;
-        videoTargetRef.current = null;
-      }
     };
-  }, [props.videoUrl, invalidate]);
+  }, [props.videoElement, props.videoOffsetMs, invalidate]);
 
   /* ------------------------------ 皮肤素材加载 ------------------------------ */
 
@@ -1346,6 +1336,62 @@ export function ManiaEditor(props: ManiaEditorProps) {
     if (surface.height !== pixelHeight) surface.height = pixelHeight;
 
     const live = latestRef.current;
+    /* ---------- 视频帧同步 ---------- */
+    const video = live.videoElement;
+    let videoVisible = false;
+    if (video && video.readyState >= 2 && video.videoWidth > 0) {
+      // 谱面时间 = 音频时间 ÷ timeScale；需要反推到视频文件里的真实秒数。
+      const scale = live.timeScale ?? 1;
+      // 音符区可以平滑滑过显式跳转，但视频逐帧跟随每一个中间时间戳会变成 seek 风暴；
+      // 视频直接跳去已认可的目的时间。
+      const mapTime = live.getCurrentTime();
+      const targetSeconds = ((mapTime - (live.videoOffsetMs ?? 0)) * scale) / 1000;
+      // 音频实际倍率 = PP × timeScale（media 内部按这个播放）；视频跟随音频实际速度。
+      const rate = Math.max(0.0625, Math.min(16, (live.playbackRate ?? 1) * scale));
+
+      const inRange =
+        targetSeconds >= 0 &&
+        (!Number.isFinite(video.duration) || targetSeconds < video.duration);
+      const syncTo = (tolerance: number) => {
+        const queued = videoTargetRef.current;
+        if (
+          Math.abs(video.currentTime - targetSeconds) <= tolerance ||
+          (queued !== null && Math.abs(queued - targetSeconds) <= tolerance)
+        ) {
+          return;
+        }
+        try {
+          video.currentTime = targetSeconds;
+          videoTargetRef.current = targetSeconds;
+        } catch {
+          // 还没 seekable，等下一次 loadeddata 之后自然再同步
+        }
+      };
+      // Only the main canvas drives the shared decoder.
+      if (live.backgroundStage?.part !== 1) {
+        if (video.hidden === inRange) video.hidden = !inRange;
+        if (live.isPlaying && inRange) {
+          // Correct small drift without repeatedly discarding the decoder queue.
+          const drift = targetSeconds - video.currentTime;
+          const jumped = videoSeekRevision.current !== live.seekSignal?.revision;
+          const correct = !jumped && !video.paused && Math.abs(drift) > 0.055 && Math.abs(drift) < 0.25;
+          const adjusted = correct ? Math.max(0.0625, Math.min(16, rate * (drift > 0 ? 1.04 : 0.96))) : rate;
+          if (Math.abs(video.playbackRate - adjusted) > 0.0001) video.playbackRate = adjusted;
+          if (!video.seeking) {
+            videoSeekRevision.current = live.seekSignal?.revision;
+            syncTo(jumped ? 0.012 : video.paused ? 0.05 : 0.25);
+          }
+          if (video.paused) void video.play().catch(() => {});
+        } else {
+          if (!video.paused) video.pause();
+          if (inRange) syncTo(0.012);
+        }
+      }
+      videoVisible = inRange && !live.transparentBackground;
+    }
+
+    // DesignView already presents this video and storyboard directly.
+    if (live.designVisible) return;
     const { notes, timingPoints, previewTime, view, keyCount, snapColours } = live;
     const { laneWidth, playfieldWidth, originX } = laneLayout();
     const judgeY = lineY();
@@ -1364,7 +1410,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
     ctx.scale(dpr, dpr);
     // 必须清空：alpha 画布不清会保留上一帧。
     ctx.clearRect(0, 0, width, height);
-    if (!live.transparentBackground) {
+    if (!live.transparentBackground && !videoVisible) {
       ctx.fillStyle = "#07080b";
       ctx.fillRect(0, 0, width, height);
     }
@@ -1387,68 +1433,16 @@ export function ManiaEditor(props: ManiaEditorProps) {
       }
     }
 
-    /* ---------- 视频帧同步 ---------- */
-    const video = clipVideoRef.current;
-    let videoFrame: HTMLVideoElement | null = null;
-    if (video && video.readyState >= 2 && video.videoWidth > 0) {
-      // 谱面时间 = 音频时间 ÷ timeScale；需要反推到视频文件里的真实秒数。
-      const scale = live.timeScale ?? 1;
-      // 音符区可以平滑滑过显式跳转，但视频逐帧跟随每一个中间时间戳会变成 seek 风暴；
-      // 视频直接跳去已认可的目的时间。
-      const mapTime = live.getCurrentTime();
-      const targetSeconds = ((mapTime - (live.videoOffsetMs ?? 0)) * scale) / 1000;
-      // 音频实际倍率 = PP × timeScale（media 内部按这个播放）；视频跟随音频实际速度。
-      const rate = (live.playbackRate ?? 1) * scale;
-      if (video.playbackRate !== rate) video.playbackRate = rate;
-      const inRange =
-        targetSeconds >= 0 &&
-        (!Number.isFinite(video.duration) || targetSeconds < video.duration);
-      const syncTo = (tolerance: number) => {
-        const queued = videoTargetRef.current;
-        if (
-          Math.abs(video.currentTime - targetSeconds) <= tolerance ||
-          (queued !== null && Math.abs(queued - targetSeconds) <= tolerance)
-        ) {
-          return;
-        }
-        try {
-          video.currentTime = targetSeconds;
-          videoTargetRef.current = targetSeconds;
-        } catch {
-          // 还没 seekable，等下一次 loadeddata 之后自然再同步
-        }
-      };
-      if (live.isPlaying && inRange) {
-        if (video.paused) {
-          syncTo(0.05);
-          void video.play().catch(() => {});
-        } else {
-          syncTo(0.2);
-        }
-      } else {
-        if (!video.paused) video.pause();
-        if (inRange) syncTo(0.05);
-      }
-      if (inRange) videoFrame = video;
-    }
-
     /* ---------- 背景图 / 视频与压暗层 ---------- */
-    const backdrop = live.transparentBackground
-      ? null
-      : (videoFrame ?? backdropImgRef.current);
+    const backdrop = live.transparentBackground || videoVisible ? null : backdropImgRef.current;
+    let backdropFade = 1;
     if (backdrop) {
-      let fade = 1;
-      if (!videoFrame) {
-        const waited =
-          performance.now() - backdropBornAtRef.current - BACKDROP_HOLD_MS;
-        const progress =
-          backdropBornAtRef.current > 0
-            ? Math.min(1, Math.max(0, waited / BACKDROP_FADE_MS))
-            : 1;
-        fade = 1 - Math.pow(1 - progress, 3);
-      }
-      const dim = Math.max(0, Math.min(1, (live.dimBackground ?? 100) / 100));
-      ctx.globalAlpha = fade;
+      const waited = performance.now() - backdropBornAtRef.current - BACKDROP_HOLD_MS;
+      const progress = backdropBornAtRef.current > 0
+        ? Math.min(1, Math.max(0, waited / BACKDROP_FADE_MS))
+        : 1;
+      backdropFade = 1 - Math.pow(1 - progress, 3);
+      ctx.globalAlpha = backdropFade;
       const drift = driftRef.current;
       // 图片要比可视区大出视差能移动的量，边缘才滑不进来；模糊还会把边缘往里吸，
       // 所以再加上两倍模糊半径，否则四角会透出底色。滤镜在压暗前清掉：只柔化图片，不软化遮罩。
@@ -1478,9 +1472,17 @@ export function ManiaEditor(props: ManiaEditorProps) {
         );
       }
       if (blur > 0) ctx.filter = "none";
+    }
+    const board = !live.transparentBackground && live.storyboard;
+    if (board) {
+      ctx.globalAlpha = 1;
+      board.draw(ctx, live.getCurrentTime() * (live.timeScale ?? 1), width, height, live.backgroundStage);
+    }
+    if (backdrop || board || videoVisible) {
+      const dim = Math.max(0, Math.min(1, (live.dimBackground ?? 100) / 100));
       // 压暗罩铺满整个可视区而不是只有轨道，轨道旁才不会比轨道上更亮。
       // 滑杆值说了算，不设最低压暗下限。只有编辑器里封面会跟着节拍脉动。
-      const scrim = Math.max(0, Math.min(1, dim - beatPulse * 0.05)) * fade;
+      const scrim = Math.max(0, Math.min(1, dim - beatPulse * 0.05)) * (board ? 1 : backdropFade);
       if (scrim > 0) {
         ctx.globalAlpha = scrim;
         ctx.fillStyle = "#000";
@@ -2139,7 +2141,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
       ) {
         return true;
       }
-      const video = clipVideoRef.current;
+      const video = current.videoElement;
       if (video && !video.paused && video.readyState >= 2) return true;
       const born = backdropBornAtRef.current;
       return (
@@ -3343,7 +3345,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
       data-editor-surface-root=""
       className={
         "relative h-full w-full overflow-hidden " +
-        (props.transparentBackground ? "" : "bg-[#07080b]")
+        (props.transparentBackground || props.videoElement ? "" : "bg-[#07080b]")
       }
       onContextMenu={handleContextMenu}
     >

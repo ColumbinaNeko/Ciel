@@ -55,6 +55,22 @@ function devSongs(): Plugin {
         res.setHeader("content-type", "application/json; charset=utf-8");
         res.end(JSON.stringify({ root: path.relative(process.cwd(), root).split(path.sep).join("/") }));
       });
+      server.middlewares.use("/api/storyboard", (req, res) => {
+        try {
+          const folder = new URL(req.url || "/", "http://localhost").searchParams.get("folder") || "";
+          if (!folder || folder.includes("\\") || folder === "." || folder === ".." || /[\/:]/.test(folder)) throw Error();
+          const dir = fs.realpathSync(path.join(root, folder));
+          if (path.dirname(dir) !== fs.realpathSync(root)) throw Error();
+          const name = fs.readdirSync(dir, { withFileTypes: true })
+            .filter(entry => entry.isFile() && entry.name.toLowerCase().endsWith(".osb"))
+            .map(entry => entry.name).sort()[0];
+          res.setHeader("content-type", "application/json; charset=utf-8");
+          if (!name) return res.end("null");
+          const file = path.join(dir, name);
+          if (fs.statSync(file).size > 32 * 1024 * 1024) throw Error();
+          res.end(JSON.stringify(fs.readFileSync(file, "utf8")));
+        } catch { res.statusCode = 400; res.end(); }
+      });
       // Dev-only read API for the editor: GET /api/chart?folder=<folder>&file=<osu file>.
       // Both names must be single path segments directly under debug/Songs; the
       // resolved + real path is checked to stay inside the library root.
@@ -92,23 +108,27 @@ function devSongs(): Plugin {
         try {
           const rel = decodeURIComponent(((req as any).url || "").split("?")[0]).replace(/^\/+/, "");
           const file = path.resolve(root, rel);
-          if (!file.startsWith(root)) { res.statusCode = 403; res.end(); return; }
-          const types: Record<string, string> = { mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", flac: "audio/flac", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
+          if (!file.startsWith(root + path.sep) || !fs.realpathSync(file).startsWith(fs.realpathSync(root) + path.sep)) { res.statusCode = 403; res.end(); return; }
+          const types: Record<string, string> = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm", avi: "video/x-msvideo", mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", flac: "audio/flac", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
           const ext = file.split(".").pop()!.toLowerCase();
           res.setHeader("content-type", types[ext] || "application/octet-stream");
           res.setHeader("accept-ranges", "bytes");
-          const data = fs.readFileSync(file);
+          const size = fs.statSync(file).size;
           const range = (req as any).headers?.range as string | undefined;
           const m = range?.match(/bytes=(\d+)-(\d*)/);
+          const start = m ? Number(m[1]) : 0;
+          const end = m?.[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+          if (start > end) { res.statusCode = 416; res.end(); return; }
           if (m) {
-            const start = Number(m[1]); const end = m[2] ? Math.min(Number(m[2]), data.length - 1) : data.length - 1;
             res.statusCode = 206;
-            res.setHeader("content-range", `bytes ${start}-${end}/${data.length}`);
-            res.end(data.subarray(start, end + 1));
-          } else {
-            res.setHeader("content-length", String(data.length));
-            res.end(data);
+            res.setHeader("content-range", "bytes " + start + "-" + end + "/" + size);
           }
+          res.setHeader("content-length", String(end - start + 1));
+          if (req.method === "HEAD") { res.end(); return; }
+          const stream = fs.createReadStream(file, { start, end });
+          stream.on("error", () => res.destroy());
+          res.on("close", () => stream.destroy());
+          stream.pipe(res);
         } catch { res.statusCode = 404; res.end(); }
       });
   };

@@ -20,7 +20,7 @@
 :where(.ce-root) .ui-btn-sm { height: var(--ce-control-h-sm); padding: 0 10px; font-size: var(--ce-text-xs); }
 :where(.ce-root) .ui-btn-lg { height: var(--ce-control-h-lg); padding: 0 14px; }
 :where(.ce-root) .ui-btn:disabled { cursor: not-allowed; opacity: 0.4; }
-:where(.ce-root) .ui-btn:focus-visible, :where(.ce-root) .ui-btn:focus-within { outline: 2px solid var(--ce-control-focus); outline-offset: 2px; }
+:where(.ce-root) .ui-btn:focus-visible, :where(.ce-root) .ui-btn:has(:focus-visible) { outline: 2px solid var(--ce-control-focus); outline-offset: 2px; }
 
 :where(.ce-root) .ui-input {
   height: var(--ce-control-h-md);

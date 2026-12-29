@@ -226,7 +226,7 @@ export function writeVideoEvent(source: string, name: string, offsetMs: number):
   const safeName = name.replace(/["\r\n]/g, "");
   // 视频偏移允许为负数（相对音频起点提前），不再归零。
   const event = "Video," + Math.round(offsetMs) + ',"' + safeName + '"';
-  const lines = source.split(/\r?\n/).filter((line) => !/^\s*Video\s*,/i.test(line));
+  const lines = removeVideoEvents(source).split(eol);
   const range = findSection(lines, "Events");
   if (range) {
     lines.splice(range.bodyStart, 0, event);
@@ -241,7 +241,10 @@ export function writeVideoEvent(source: string, name: string, offsetMs: number):
 /** 移除 [Events] 中所有 Video 事件（设计页点“移除”时使用，不留下指向已移除视频的悬空引用）。 */
 export function removeVideoEvents(source: string): string {
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
-  return source.split(/\r?\n/).filter((line) => !/^\s*Video\s*,/i.test(line)).join(eol);
+  const lines = source.split(eol);
+  const range = findSection(lines, "Events");
+  if (!range) return source;
+  return lines.filter((line, i) => i < range.bodyStart || i >= range.bodyEnd || !/^\s*(?:Video|1)\s*,/i.test(line)).join(eol);
 }
 
 /** 移除 [Events] 中所有背景图片事件（设计页点“移除”时使用；区别于“还原”回上一次保存/原谱资源）。 */

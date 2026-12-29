@@ -1,16 +1,12 @@
 /** 桌面窗口显示设置：显示模式、窗口大小与帧率限制。纯 Web 下全部是空操作。 */
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { isDesktop } from "./capabilities";
 import type { DisplayMode, FrameLimit, WindowSize } from "../main/settings/schema";
-
-async function currentWindow() {
-  const api = await import("@tauri-apps/api/window");
-  return { api, win: api.getCurrentWindow() };
-}
 
 /** 切到全屏 / 无边框（铺满屏幕的无标题栏窗口）/ 窗口化（恢复标题栏并按窗口大小还原）。 */
 export async function applyDisplayMode(mode: DisplayMode, size: WindowSize): Promise<void> {
   if (!isDesktop()) return;
-  const { win } = await currentWindow();
+  const win = getCurrentWindow();
   if (mode === "fullscreen") { await win.setFullscreen(true); return; }
   await win.setFullscreen(false);
   if (mode === "borderless") {
@@ -28,9 +24,9 @@ export async function applyWindowSize(size: WindowSize): Promise<void> {
   if (!isDesktop()) return;
   const [w, h] = size.split("x").map((n) => Number(n));
   if (!(w > 0 && h > 0)) return;
-  const { api, win } = await currentWindow();
+  const win = getCurrentWindow();
   try { if (await win.isFullscreen()) return; } catch { /* ignore */ }
-  await win.setSize(new api.LogicalSize(w, h));
+  await win.setSize(new LogicalSize(w, h));
   await win.center().catch(() => undefined);
 }
 

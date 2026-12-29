@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, TextInput } from "../components/ui/Controls";
 import { useT } from "../state/index";
 import { CoverBackdrop } from "./CoverBackdrop";
@@ -16,7 +16,14 @@ type Props = {
   onRevertBackground?: () => void;
   canRevertBackground?: boolean;
   onExportBackground?: () => void;
+  storyboardState: ReturnType<typeof import("../storyboard/useStoryboard").useStoryboard>;
+  storyboardTime: () => number;
+  videoEnabled: boolean;
+  onVideoEnabled: (enabled: boolean) => void;
   video: FileView;
+  videoElement: HTMLVideoElement | null;
+  videoFailed: boolean;
+  originalVideo: boolean;
   videoOffsetMs: number;
   dimBackground?: number;
   backgroundBlur?: number;
@@ -37,17 +44,71 @@ function UploadButton({ label, accept, onFile }: { label: string; accept: string
 }
 
 /** In-app design view: background image and video beside a live preview. */
-export function DesignView({ onClose: _onClose, audio, onAudioFile, onRevertAudio, canRevertAudio = false, dimBackground = 0, backgroundBlur = 0, background, onBackgroundFile, onClearBackground, onRevertBackground, canRevertBackground = false, onExportBackground, video, videoOffsetMs, onVideoFile, onClearVideo, onRevertVideo, canRevertVideo = false, onVideoOffsetMs }: Props) {
+export function DesignView({ onClose: _onClose, audio, onAudioFile, onRevertAudio, canRevertAudio = false, dimBackground = 0, backgroundBlur = 0, background, onBackgroundFile, onClearBackground, onRevertBackground, canRevertBackground = false, onExportBackground, storyboardState, storyboardTime, videoEnabled, onVideoEnabled, video, videoElement, videoFailed, originalVideo, videoOffsetMs, onVideoFile, onClearVideo, onRevertVideo, canRevertVideo = false, onVideoOffsetMs }: Props) {
   const t = useT();
   const [panelOpen, setPanelOpen] = useState(true);
+  const boardCanvas = useRef<HTMLCanvasElement>(null);
+  const clock = useRef(storyboardTime);
+  clock.current = storyboardTime;
+  const { scene, count, enabled, setEnabled, partial } = storyboardState;
+  useEffect(() => {
+    const canvas = boardCanvas.current;
+    const ctx = canvas?.getContext("2d");
+    if (!scene || !canvas || !ctx) return;
+    let frame = 0, last = NaN;
+    const unsubscribe = scene.subscribe(() => { last = NaN; });
+    const paint = () => {
+      const time = clock.current();
+      const width = Math.round(canvas.clientWidth * devicePixelRatio);
+      const height = Math.round(canvas.clientHeight * devicePixelRatio);
+      if (last !== time || width !== canvas.width || height !== canvas.height) {
+        if (width !== canvas.width) canvas.width = width;
+        if (height !== canvas.height) canvas.height = height;
+        last = time;
+        ctx.clearRect(0, 0, width, height);
+        scene.draw(ctx, time, width, height);
+      }
+      frame = requestAnimationFrame(paint);
+    };
+    paint();
+    return () => { cancelAnimationFrame(frame); unsubscribe(); };
+  }, [scene]);
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!stage.current || !videoElement) return;
+    videoElement.className = "h-full w-full object-cover";
+    stage.current.appendChild(videoElement);
+    return () => videoElement.remove();
+  }, [videoElement]);
   const bgUrl = background?.url;
   return (
     <div className="design-view view-enter absolute inset-0 z-40 flex flex-col overflow-hidden bg-ink-950 text-slate-100">
       {/* 设计页是背景图的预览，不再叠加 CoverBackdrop 默认的 extraDim 0.5（会把背景压掉一半亮度）。 */}
       {bgUrl && <CoverBackdrop url={bgUrl} dimBackground={dimBackground} backgroundBlur={backgroundBlur} extraDim={0} className="pointer-events-none absolute inset-0 h-full w-full" />}
+      <div ref={stage} className="design-video-stage pointer-events-none absolute inset-0" style={backgroundBlur > 0 ? { filter: "blur(" + backgroundBlur + "px)" } : undefined} />
+      {videoElement && <div className="design-video-shade pointer-events-none absolute inset-0"
+        style={{ background: "rgba(0,0,0," + dimBackground / 100 + ")" }} />}
+      {scene && <canvas ref={boardCanvas} className="pointer-events-none absolute inset-0 h-full w-full"
+        style={{ filter: "brightness(" + (1 - dimBackground / 100) + ")" }} />}
       <div className="relative flex min-h-0 flex-1">
         {panelOpen && <aside className="app-card-rail relative z-10 m-3 flex w-[22rem] shrink-0 flex-col gap-4 overflow-y-auto p-4">
           <p className="text-[11px] leading-snug text-slate-300">{t("design.setWideScope")}</p>
+          {(video || count > 0 || partial) && (
+            <section className="rounded-2xl border border-white/[0.07] bg-white/[0.04] px-4 py-3">
+              {video && (
+                <label className="flex items-center justify-between gap-2 text-[13px] font-medium">
+                  {t("design.showVideo")}
+                  <input type="checkbox" checked={videoEnabled} onChange={e => onVideoEnabled(e.target.checked)} />
+                </label>
+              )}
+              {(count > 0 || partial) && <label className="flex items-center gap-2 text-[13px] font-medium" style={{ marginTop: video ? 10 : 0 }}>
+                {t("design.storyboard")}
+                <span className="flex-1 text-xs text-slate-400">{count}</span>
+                <input type="checkbox" checked={enabled} disabled={!count} onChange={e => setEnabled(e.target.checked)} />
+              </label>}
+              {partial && <p className="mt-2 text-xs text-slate-400">{t("design.storyboardPartial")}</p>}
+            </section>
+          )}
           {onAudioFile && (
             <section className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.04]">
               <div className="flex items-center gap-2 px-4 py-2.5">
@@ -83,21 +144,17 @@ export function DesignView({ onClose: _onClose, audio, onAudioFile, onRevertAudi
             <h2 className="border-b border-white/[0.06] px-4 py-2.5 text-[13px] font-medium text-slate-100">{t("design.backgroundVideo")}</h2>
             <div className="flex flex-col gap-2 px-4 py-3">
               <div className="flex items-center gap-3">
-                {video && (
-                  <div className="h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-white/[0.04] ring-1 ring-inset ring-white/[0.06]">
-                    <video src={video.url} muted playsInline preload="metadata" className="h-full w-full object-cover" />
-                  </div>
-                )}
                 <div className="min-w-0 flex-1 truncate text-[11px] text-slate-400" title={video?.name}>{video?.name ?? t("design.noVideo")}</div>
                 {video && <button type="button" onClick={onClearVideo} className="shrink-0 text-xs text-rose-300 hover:text-rose-200">{t("common.remove")}</button>}
                 {canRevertVideo && onRevertVideo && <button type="button" onClick={onRevertVideo} className="shrink-0 text-xs text-slate-300 hover:text-slate-100">{t("common.revert")}</button>}
               </div>
+              {videoFailed && <p role="status" className="text-xs text-slate-400">{t("design.videoFailed")}</p>}
               <UploadButton label={video ? t("mapSettings.replaceVideo") : t("mapSettings.uploadVideo")} accept="video/*,.mp4,.webm,.avi,.flv,.mov,.wmv,.m4v" onFile={onVideoFile} />
             </div>
             {video && (
               <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] px-4 py-3 text-xs text-slate-400">
                 <span>{t("mapSettings.startsAt")}</span>
-                <TextInput type="number" value={videoOffsetMs} onChange={(e) => { const v = Math.round(Number(e.target.value)); onVideoOffsetMs(Number.isFinite(v) ? v : 0); }} className="w-24 px-2 text-xs" />
+                <TextInput readOnly={originalVideo} type="number" value={videoOffsetMs} onChange={(e) => { const v = Math.round(Number(e.target.value)); onVideoOffsetMs(Number.isFinite(v) ? v : 0); }} className="w-24 px-2 text-xs" />
                 <span>{t("mapSettings.msIntoSong")}</span>
               </div>
             )}
