@@ -342,6 +342,8 @@ export type CielSettings = {
   libraryBackgroundMode: LibraryBackgroundMode;
   showDiffs: boolean;
   performanceMode: boolean;
+  relayAutoStart: boolean;
+  relayPort: number;
   localAutosaveEnabled: boolean;
   osuListenerEnabled: boolean;
   osuFolder: string;
@@ -412,6 +414,8 @@ export const DEFAULT_CIEL_SETTINGS: CielSettings = {
   libraryBackgroundMode: "none",
   showDiffs: true,
   performanceMode: false,
+  relayAutoStart: false,
+  relayPort: 24050,
   localAutosaveEnabled: true,
   osuListenerEnabled: true,
   osuFolder: "",
@@ -516,6 +520,10 @@ function normalizeLibraryKeybinds(value: unknown): LibraryKeybinds {
   return result;
 }
 
+export function isRelayPort(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 65535;
+}
+
 export function normalizeCielSettings(input: unknown): CielSettings {
   const raw = isRecord(input) ? input : {};
   const d = DEFAULT_CIEL_SETTINGS;
@@ -535,6 +543,8 @@ export function normalizeCielSettings(input: unknown): CielSettings {
     libraryBackgroundMode: pick(raw.libraryBackgroundMode, LIBRARY_BACKGROUND_MODES, d.libraryBackgroundMode),
     showDiffs: flag(raw.showDiffs, d.showDiffs),
     performanceMode: flag(raw.performanceMode, d.performanceMode),
+    relayAutoStart: raw.relayAutoStart === true,
+    relayPort: isRelayPort(raw.relayPort) ? raw.relayPort : d.relayPort,
     localAutosaveEnabled: flag(raw.localAutosaveEnabled, d.localAutosaveEnabled),
     osuListenerEnabled: flag(raw.osuListenerEnabled, d.osuListenerEnabled),
     osuFolder: typeof raw.osuFolder === "string" ? raw.osuFolder.slice(0, 500) : d.osuFolder,

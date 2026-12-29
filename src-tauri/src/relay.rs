@@ -17,11 +17,9 @@ use tungstenite::{
     Message, WebSocket,
 };
 
-const ADDRESS: &str = "127.0.0.1:24100";
-const TOSU_ADDRESS: &str = "127.0.0.1:24050";
 static SERVER: Mutex<Option<Server>> = Mutex::new(None);
 struct Server {
-    default_port: bool,
+    port: u16,
     shared: Arc<Shared>,
     thread: thread::JoinHandle<()>,
 }
@@ -94,6 +92,7 @@ fn chart(text: &str) -> Value {
 
 #[derive(serde::Deserialize)]
 pub struct Update {
+    port: u16,
     text: Option<String>,
     image: Option<String>,
     live: u64,
@@ -104,20 +103,21 @@ pub struct Update {
 }
 
 #[tauri::command]
-pub fn ciel_relay(update: Option<Update>) -> Result<bool, String> {
+pub fn ciel_relay(update: Option<Update>) -> Result<(), String> {
     let mut server = SERVER.lock().unwrap();
     let Some(u) = update else {
         if let Some(s) = server.take() {
             s.shared.stopped.store(true, Ordering::Release);
             let _ = s.thread.join();
         }
-        return Ok(false);
+        return Ok(());
     };
     if server
         .as_ref()
-        .is_some_and(|s| s.shared.stopped.load(Ordering::Acquire))
+        .is_some_and(|s| s.port != u.port || s.shared.stopped.load(Ordering::Acquire))
     {
         if let Some(old) = server.take() {
+            old.shared.stopped.store(true, Ordering::Release);
             let _ = old.thread.join();
         }
     }
@@ -125,15 +125,17 @@ pub fn ciel_relay(update: Option<Update>) -> Result<bool, String> {
         return Err("Relay stopped".into());
     }
     if server.is_none() {
-        let listeners = bind_ports(ADDRESS, TOSU_ADDRESS).map_err(|e| e.to_string())?;
-        let default_port = listeners.len() == 2;
+        let listener = bind_port(u.port).map_err(|e| match e.kind() {
+            std::io::ErrorKind::AddrInUse => "occupied".to_owned(),
+            _ => e.to_string(),
+        })?;
         let shared = Arc::new(Shared::default());
         let state = shared.clone();
-        let thread = thread::spawn(move || listen(listeners, state));
+        let thread = thread::spawn(move || listen(listener, state));
         *server = Some(Server {
             shared,
             thread,
-            default_port,
+            port: u.port,
         });
     }
     let mut d = server.as_ref().unwrap().shared.data.lock().unwrap();
@@ -174,21 +176,18 @@ pub fn ciel_relay(update: Option<Update>) -> Result<bool, String> {
         f["play"] = json!({"mods":mods});
     }
     d.updated = Some(Instant::now());
-    Ok(server.as_ref().unwrap().default_port)
+    Ok(())
 }
 
-// Keep the dedicated port even when another program already owns the tosu port.
-fn bind_ports(primary: &str, compat: &str) -> std::io::Result<Vec<TcpListener>> {
-    let mut listeners = vec![TcpListener::bind(primary)?];
-    if let Ok(listener) = TcpListener::bind(compat) {
-        listeners.push(listener);
+fn bind_port(port: u16) -> std::io::Result<TcpListener> {
+    if port == 0 {
+        return Err(std::io::ErrorKind::InvalidInput.into());
     }
-    for listener in &listeners {
-        listener.set_nonblocking(true)?;
-    }
-    Ok(listeners)
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
 }
-fn listen(listeners: Vec<TcpListener>, s: Arc<Shared>) {
+fn listen(listener: TcpListener, s: Arc<Shared>) {
     while !s.stopped.load(Ordering::Acquire) {
         if s.data
             .lock()
@@ -199,16 +198,15 @@ fn listen(listeners: Vec<TcpListener>, s: Arc<Shared>) {
             s.stopped.store(true, Ordering::Release);
             break;
         }
-        for listener in &listeners {
-            match listener.accept() {
-                Ok((stream, _)) if Arc::strong_count(&s) < 18 => {
-                    let state = s.clone();
-                    thread::spawn(move || {
-                        let _ = serve(stream, state);
-                    });
-                }
-                _ => {}
+
+        match listener.accept() {
+            Ok((stream, _)) if Arc::strong_count(&s) < 18 => {
+                let state = s.clone();
+                thread::spawn(move || {
+                    let _ = serve(stream, state);
+                });
             }
+            _ => {}
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -318,26 +316,21 @@ fn serve(mut stream: TcpStream, s: Arc<Shared>) -> Result<(), Box<dyn std::error
 mod tests {
     use super::*;
     #[test]
-    fn occupied_default_does_not_break_dedicated_port() {
+    fn rejects_invalid_and_busy_ports() {
+        assert!(bind_port(0).is_err());
         let busy = TcpListener::bind("127.0.0.1:0").unwrap();
-        let listeners = bind_ports("127.0.0.1:0", &busy.local_addr().unwrap().to_string()).unwrap();
-        assert_eq!(listeners.len(), 1);
+        assert!(bind_port(busy.local_addr().unwrap().port()).is_err());
     }
     #[test]
     fn live_relay() {
-        let listeners = bind_ports("127.0.0.1:0", "127.0.0.1:0").unwrap();
-        let addr = listeners[0].local_addr().unwrap();
-        let compat = listeners[1].local_addr().unwrap();
-        let shared = Arc::new(Shared::default());
-        let state = shared.clone();
-        *SERVER.lock().unwrap() = Some(Server {
-            default_port: true,
-            shared,
-            thread: thread::spawn(move || listen(listeners, state)),
-        });
+        let addr = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
         let text=include_str!("../../debug/Songs/1973212 Street - Theoi/Street - Theoi (Saemitsu) [Stage 4 Pantodynamos].osu");
         let update = |text: Option<String>, clear| {
             Some(Update {
+                port: addr.port(),
                 text,
                 image: None,
                 live: 4321,
@@ -364,10 +357,10 @@ mod tests {
         assert!(get("/files/beatmap/file", origin).ends_with(text));
         assert!(get("/json/v2", "http://localhost.example").contains("403 Forbidden"));
         assert!(get("/files/beatmap/../foo", origin).contains("404 Not Found"));
-        let c = TcpStream::connect(compat).unwrap();
+        let c = TcpStream::connect(addr).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let (mut ws, _) = tungstenite::client(
-            format!("ws://localhost:{}/websocket/v2?l=MMA", compat.port()).as_str(),
+            format!("ws://localhost:{}/websocket/v2?l=MMA", addr.port()).as_str(),
             c,
         )
         .unwrap();
@@ -385,8 +378,16 @@ mod tests {
         assert_ne!(next["beatmap"]["checksum"], frame["beatmap"]["checksum"]);
         ciel_relay(update(None, true)).unwrap();
         assert!(get("/files/beatmap/file", origin).contains("404 Not Found"));
-        ciel_relay(None).unwrap();
+        let other = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap();
+        let mut switch = update(Some(text.into()), true).unwrap();
+        switch.port = other.port();
+        ciel_relay(Some(switch)).unwrap();
         assert!(TcpStream::connect(addr).is_err());
-        assert!(TcpStream::connect(compat).is_err());
+        assert!(TcpStream::connect(other).is_ok());
+        ciel_relay(None).unwrap();
+        assert!(TcpStream::connect(other).is_err());
     }
 }

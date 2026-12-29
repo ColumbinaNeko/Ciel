@@ -1501,6 +1501,29 @@ fn ciel_startup_ready(window: tauri::WebviewWindow<Wry>) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn ciel_open_repository() -> Result<(), String> {
+    let package: serde_json::Value = serde_json::from_str(include_str!("../../package.json"))
+        .map_err(|err| err.to_string())?;
+    let url = package["repository"]["url"]
+        .as_str()
+        .filter(|url| url.starts_with("https://github.com/"))
+        .ok_or("Invalid repository URL")?;
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(opener)
+        .arg(url.trim_end_matches(".git"))
+        .spawn()
+        .map_err(|err| err.to_string())?;
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(())
+}
+
 fn main() {
     let initial_root = default_root();
     tauri::Builder::default()
@@ -1541,6 +1564,7 @@ fn main() {
         .manage(ScanState::new())
         .register_uri_scheme_protocol(ASSET_SCHEME, handle_asset)
         .invoke_handler(tauri::generate_handler![
+            ciel_open_repository,
             relay::ciel_relay,
             ciel_startup_ready,
             ciel_load_library,

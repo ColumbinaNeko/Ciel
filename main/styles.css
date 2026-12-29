@@ -313,7 +313,7 @@ button.cm-pl-open:hover, .cm-pl-item:hover { background: rgba(255,255,255,.05); 
 .cm-picker-new .cm-newpl:disabled { opacity: .45; cursor: default; }
 
 /* 导入/扫描结果提示 */
-.ciel-main > .cm-notice { position: fixed; z-index: 80; top: 50px; right: 18px; max-width: min(560px, calc(100vw - 36px)); display: flex; align-items: flex-start; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(22, 24, 35, .97); box-shadow: 0 16px 48px rgba(0,0,0,.5); color: #eef2fb; font-size: 12px; line-height: 1.55; text-shadow: none; }
+.cm-notice { position: fixed; z-index: 200; top: 50px; right: 18px; max-width: min(560px, calc(100vw - 36px)); display: flex; align-items: flex-start; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,.16); background: rgba(22, 24, 35, .97); box-shadow: 0 16px 48px rgba(0,0,0,.5); color: #eef2fb; font-size: 12px; line-height: 1.55; text-shadow: none; }
 .cm-notice-ok { border-left: 3px solid #7dd3a0; }
 .cm-notice-error { border-left: 3px solid #ff9d9d; }
 .cm-notice-info { border-left: 3px solid #9fb2ff; }
@@ -543,8 +543,26 @@ html.desktop-titlebar .ce-root { top: 32px; }
   .ciel-main[data-performance="off"] :is(.cm-chip, .cm-action, .cm-ctrl) { transition: background-color 140ms ease, color 140ms ease, scale 90ms ease; }
 }
 
-/* 主界面左侧栏的全局 Relay 开关：开启常亮绿点，24050 被占时黄点提示仅 24100。 */
+/* Relay 运行状态 */
 .ciel-main .cm-relay.cm-relay-on { color: #6ee7b7; }
 .ciel-main .cm-relay.cm-relay-on > span:first-child { color: #34d399; }
-.ciel-main .cm-relay.cm-relay-warn { color: #fcd34d; }
-.ciel-main .cm-relay.cm-relay-warn > span:first-child { color: #fbbf24; }
+
+.cm-about {
+  margin: auto;
+  padding: 0;
+  width: min(340px, 90vw);
+  border: 1px solid #ffffff20;
+  border-radius: 18px;
+  background: #1c1f2a;
+  color: #f4f6ff;
+  text-align: center;
+  box-shadow: 0 20px 64px #0006;
+}
+.cm-about::backdrop { background: #080a1366; backdrop-filter: blur(6px); }
+.cm-about > div { padding: 32px 16px 24px; }
+.cm-about img { margin: auto; }
+.cm-about h2 { margin: 10px 0 4px; font-size: 24px; font-weight: 650; }
+.cm-about p { font-size: 13px; color: #b9c0d9; user-select: text; overflow-wrap: anywhere; }
+.cm-about button { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 50%; font-size: 20px; }
+.cm-about a { display: inline-block; margin-top: 20px; padding: 9px 14px; border-radius: 10px; background: #899df620; color: #c3cfff; font-size: 14px; }
+.cm-about :is(a, button):hover { background: #899df638; }

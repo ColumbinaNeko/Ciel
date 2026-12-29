@@ -28,15 +28,13 @@ async function preview(url: string, signal: AbortSignal): Promise<string> {
   } finally { image.close(); }
 }
 
-export function useRelay(source: RelaySource, onFail: (message: string) => void) {
-  const [enabled, setEnabled] = useState(false);
-  const [dedicatedOnly, setDedicatedOnly] = useState(false);
+export function useRelay(source: RelaySource, autoStart: boolean, port: number, onFail: (message: string) => void) {
+  const [enabled, setEnabled] = useState(autoStart);
   const changed = useRef(0);
   const failRef = useRef(onFail);
   useEffect(() => { failRef.current = onFail; });
   useEffect(() => {
     if (!enabled) return;
-    setDedicatedOnly(false);
     let alive = true, busy = false, lastId: string | undefined, lastText = "";
     let sent = -1, lastUrl: string | undefined, pendingImage: string | undefined;
     let previewing = false;
@@ -47,7 +45,7 @@ export function useRelay(source: RelaySource, onFail: (message: string) => void)
       try {
         const current = source.current;
         const clear = lastId !== current.id;
-        if (clear) { lastId = current.id; lastText = ""; lastUrl = undefined; }
+        if (clear) { lastId = current.id; sent = -1; lastText = ""; lastUrl = undefined; }
         const url = current.id ? current.background : "";
         if (lastUrl !== url) {
           lastUrl = url;
@@ -84,11 +82,10 @@ export function useRelay(source: RelaySource, onFail: (message: string) => void)
         // rate 恒 1：发布的文本与 live/length 都是已按 Rate 难度缩放好的谱面时间，
         // 若把编辑器试听倍率（25/50/75%）当 DT/HT 发给 MMA，MMA 会再除一次速率并
         // 按 HT/DT 重算谱面，BPM/时长/估算与进度都会错。
-        const update = { clear, text, image: pendingImage, live: Math.max(0, Math.round(current.time())),
+        const update = { port, clear, text, image: pendingImage, live: Math.max(0, Math.round(current.time())),
           length: Math.max(0, Math.round(current.length)), playing: current.playing, rate: 1 };
         pendingImage = undefined;
-        const hasDefault = await invoke<boolean>("ciel_relay", { update });
-        if (alive && clear) setDedicatedOnly(!hasDefault);
+        await invoke("ciel_relay", { update });
       } catch (error) {
         if (alive) { setEnabled(false); failRef.current(String(error)); }
       } finally { busy = false; }
@@ -101,6 +98,6 @@ export function useRelay(source: RelaySource, onFail: (message: string) => void)
       clearInterval(timer);
       void invoke("ciel_relay", { update: null }).catch(console.error);
     };
-  }, [enabled, source]);
-  return { enabled, dedicatedOnly, toggle: () => setEnabled(v => !v), changed };
+  }, [enabled, source, port]);
+  return { enabled, toggle: () => setEnabled(v => !v), changed };
 }

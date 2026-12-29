@@ -1,3 +1,4 @@
+import { AboutDialog } from "./AboutDialog";
 import { ExitDialog } from "../shared/ExitDialog";
 import { composing, controlOwnsKey, isTextEntryTarget } from "../shared/keyboardScope";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -159,6 +160,7 @@ export default function App() {
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>(() => (new URLSearchParams(window.location.search).has("inspector") ? "docked" : "closed"));
   const [activePlaylist, setActivePlaylist] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(() => new URLSearchParams(window.location.search).has("settings"));
+  const [aboutOpen, setAboutOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -523,7 +525,10 @@ export default function App() {
   useEffect(() => {
     if (scene !== "editor") relaySource.current = libRelayInput;
   });
-  const relay = useRelay(relaySource, (error) => setNotice({ kind: "error", text: tr("relay.failed") + " " + error }));
+  const relay = useRelay(relaySource, desktopShell && cielSettings.relayAutoStart, cielSettings.relayPort, (error) => {
+    const text = tr(error === "occupied" ? "relay.occupied" : "relay.failed", { port: cielSettings.relayPort });
+    setNotice({ kind: "error", text: error === "occupied" ? text : text + " " + error });
+  });
   // 曲库选中难度变化或 Relay 刚开启时读取 .osu 文本；未开启不读。
   useEffect(() => {
     setLibChart(null);
@@ -835,7 +840,7 @@ export default function App() {
 
   const libraryKeysRef = useRef<(event: KeyboardEvent) => boolean>(() => false);
   libraryKeysRef.current = (event: KeyboardEvent): boolean => {
-    if (scene !== "library" || event.defaultPrevented) return false;
+    if (aboutOpen || scene !== "library" || event.defaultPrevented) return false;
     const target = event.target as HTMLElement | null;
     // 只有真正接收文字输入的控件拦截曲库快捷键；排序下拉、播放条滑条、按钮/开关等不抢占作用域。
     const textEntry = isTextEntryTarget(target);
@@ -876,10 +881,18 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  const noticeView = notice && (
+    <div className={"cm-notice cm-notice-" + notice.kind} role="status" aria-live="polite">
+      <span className="cm-notice-text">{notice.text}</span>
+      <button type="button" className="cm-notice-close" aria-label={tr("notice.close")} onClick={() => setNotice(null)}>✕</button>
+    </div>
+  );
+
   if (scene === "editor") {
     return (
       <>
         <DesktopWindowGuard />
+        {settingsOpen && noticeView}
         <EditorShell
           onExit={() => { setSettingsOpen(false); setScene("library"); }}
           set={activeSet}
@@ -989,16 +1002,20 @@ export default function App() {
     );
   }
 
+  const aboutNav = (
+    <button className="cm-nav" aria-haspopup="dialog" onClick={() => setAboutOpen(true)}>
+      <span aria-hidden="true">ⓘ</span>{tr("nav.about")}
+    </button>
+  );
   const relayNav = desktopShell ? (
     <button
       type="button"
-      className={"cm-nav cm-relay" + (relay.enabled ? (relay.dedicatedOnly ? " on cm-relay-warn" : " on cm-relay-on") : "")}
+      className={"cm-nav cm-relay" + (relay.enabled ? " on cm-relay-on" : "")}
       aria-pressed={relay.enabled}
-      title={relay.enabled ? tr(relay.dedicatedOnly ? "relay.dedicatedOnly" : "relay.stopDetail") : tr("relay.startDetail")}
+      title={relay.enabled ? tr("relay.stopDetail", { port: cielSettings.relayPort }) : tr("relay.startDetail")}
       onClick={relay.toggle}
     >
       <span aria-hidden="true">{relay.enabled ? "●" : "○"}</span>Relay
-      {relay.enabled && relay.dedicatedOnly && <span className="cm-count">24100</span>}
     </button>
   ) : null;
 
@@ -1020,6 +1037,7 @@ export default function App() {
           </div>
           <div className="cm-side-foot">
             {relayNav}
+            {aboutNav}
             <button className="cm-nav" onClick={() => setSettingsOpen(true)}><span>⚙</span>{tr("nav.settings")}</button>
           </div>
         </aside>
@@ -1045,6 +1063,7 @@ export default function App() {
           </div>
           <div className="cm-side-foot">
             {relayNav}
+            {aboutNav}
             <button className="cm-nav" onClick={() => setSettingsOpen(true)}><span>⚙</span>{tr("nav.settings")}</button>
           </div>
         </aside>
@@ -1338,12 +1357,8 @@ export default function App() {
           onCancel={() => setQuitConfirm(false)}
           onConfirm={() => { setQuitConfirm(false); quitApp(); }} />
       )}
-      {notice && (
-        <div className={"cm-notice cm-notice-" + notice.kind} role="status" aria-live="polite">
-          <span className="cm-notice-text">{notice.text}</span>
-          <button type="button" className="cm-notice-close" aria-label={tr("notice.close")} onClick={() => setNotice(null)}>✕</button>
-        </div>
-      )}
+      {aboutOpen && <AboutDialog onClose={() => setAboutOpen(false)} />}
+      {noticeView}
       {dropActive && (
         <div className="cm-drop" aria-hidden="true">
           <div className="cm-drop-card"><b>{tr("drop.title")}</b><small>{tr("drop.subtitle")}</small></div>

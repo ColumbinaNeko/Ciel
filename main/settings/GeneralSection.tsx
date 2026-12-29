@@ -1,9 +1,11 @@
+import { isDesktop } from "../../app/capabilities";
 import { useEffect, useRef, useState } from "react";
 import { setAppLanguage, useAppLanguage } from "../../app/i18n";
 import { exportBackup, restoreBackup } from "../../shared/backup";
 import { isFileStorageEnabled } from "../../app/storage";
 import { getStorageLocationInfo, pickStorageBaseDir, relocateStorage, type StorageLocationInfo } from "../../app/storageLocation";
 import {
+  isRelayPort,
   ALT_WHEEL_ACTIONS,
   HOLD_CONFIRM_MAX,
   HOLD_CONFIRM_MIN,
@@ -43,6 +45,9 @@ function formatBytes(bytes: number): string {
 export default function GeneralSection({ settings, update }: SectionProps) {
   const lang = useAppLanguage();
   const ts = (key: SettingsTextKey, params?: SettingsTextParams) => translateSettings(lang, key, params);
+  const [portDraft, setPortDraft] = useState<string | null>(null);
+  const portValue = portDraft ?? String(settings.relayPort);
+  const validPort = /^[0-9]+$/.test(portValue) && isRelayPort(Number(portValue));
   const backupInputRef = useRef<HTMLInputElement | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
@@ -382,6 +387,36 @@ export default function GeneralSection({ settings, update }: SectionProps) {
           />
         </SettingRow>
       </SettingsSection>
+
+      {isDesktop() && (
+        <SettingsSection title="Ciel Relay" description={ts("relay.description")}>
+          <SettingRow label={ts("relay.autoStart")} keywords={["Relay", "tosu", "MMA"]}>
+            <Toggle label={ts("relay.autoStart")} checked={settings.relayAutoStart}
+              onChange={(relayAutoStart) => update({ relayAutoStart })} />
+          </SettingRow>
+          <SettingRow label={ts("relay.port")} keywords={["Relay", "tosu", "MMA"]}
+            hint={validPort ? undefined : ts("relay.invalid")}>
+            <input className="cs-relay-port" type="text" inputMode="numeric"
+              aria-label={ts("relay.port")} aria-invalid={!validPort} value={portValue}
+              onChange={(event) => setPortDraft(event.target.value)}
+              onBlur={() => {
+                if (portDraft !== null && validPort && Number(portValue) !== settings.relayPort) update({ relayPort: Number(portValue) });
+                setPortDraft(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  event.preventDefault();
+                  setPortDraft(null);
+                } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  if (validPort) event.currentTarget.blur();
+                }
+              }}
+            />
+          </SettingRow>
+        </SettingsSection>
+      )}
 
       <SettingsSection title={ts("general.section.export")}>
         <SettingRow

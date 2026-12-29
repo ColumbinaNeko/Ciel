@@ -11,7 +11,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "version": "node scripts/sync-version.mjs",
+    "build": "node scripts/sync-version.mjs --check && tsc --noEmit && vite build",
     "preview": "vite preview",
     "dev:web": "vite --open=false",
     "dev:desktop": "npm run tauri -- dev",

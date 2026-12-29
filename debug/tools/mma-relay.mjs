@@ -17,17 +17,17 @@ export const server = createServer(async (req,res) => {
     if (!file.startsWith(root + sep) || !Object.hasOwn(types, ext)) return res.writeHead(404).end();
     let data = await readFile(file);
     if (file === join(root, "config.js") || file === join(root, "settings.json")) {
-      data = data.toString().replaceAll("http://localhost:24050/ManiaMapAnalyser.by.Leo_Black/", "/").replaceAll("localhost:24050", "127.0.0.1:24100");
+      data = data.toString().replaceAll("http://localhost:24050/ManiaMapAnalyser.by.Leo_Black/", "/").replaceAll("localhost:24050", "127.0.0.1:24050");
     }
     res.writeHead(200, {
       "Content-Type": types[ext],
       "Cache-Control": "no-store",
       "X-Ciel-MMA": "1",
-      "Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://127.0.0.1:24100 http://127.0.0.1:24100; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob: http://127.0.0.1:24100; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; form-action 'none'; frame-ancestors 'none'",
+      "Content-Security-Policy": "default-src 'self'; connect-src 'self' ws://127.0.0.1:24050 http://127.0.0.1:24050; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data: blob: http://127.0.0.1:24050; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; form-action 'none'; frame-ancestors 'none'",
     }).end(data);
   } catch { res.writeHead(404).end(); }
 });
-server.listen(24101, "127.0.0.1", () => console.log("MMA UI http://" + host + " | Ciel Relay 127.0.0.1:24100 | Ctrl+C to stop"));
+server.listen(24101, "127.0.0.1", () => console.log("MMA UI http://" + host + " | Ciel Relay 127.0.0.1:24050 | Ctrl+C to stop"));
 function openPage() {
   if (process.argv.includes("--open") && process.platform === "win32") {
     spawn("rundll32.exe", ["url.dll,FileProtocolHandler", "http://" + host + "/"], {windowsHide:true, stdio:"ignore"}).unref();

@@ -273,14 +273,6 @@
   color: #fff;
 }
 
-.cs-version {
-  flex: none;
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
-  color: var(--cs-muted);
-  white-space: nowrap;
-}
-
 /* ---------- 主体：左导航 + 右内容 ---------- */
 
 .cs-body {
@@ -1538,10 +1530,6 @@
 }
 
 @media (max-width: 860px) {
-  .cs-version {
-    display: none;
-  }
-
   .cs-search-hint {
     display: none;
   }
@@ -1748,3 +1736,17 @@
 @media (prefers-reduced-motion: no-preference) {
   .cs-root[data-performance="off"] .cs-group:not(:has(.cs-search-cat)) { animation: cs-category-in 160ms ease-out; }
 }
+
+.cs-root .cs-relay-port {
+  width: 6rem;
+  padding: .45rem .7rem;
+  border: 1px solid rgb(255 255 255 / .14);
+  border-radius: .55rem;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+}
+.cs-root .cs-relay-port:focus { border-color: var(--cs-accent, #97abff); }
+.cs-root .cs-relay-port[aria-invalid="true"] { border-color: #fb879b; }

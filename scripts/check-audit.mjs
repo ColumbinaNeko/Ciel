@@ -720,9 +720,13 @@ ok(!timingViewSrc.includes("SvModal") && svModalSrc.includes("export function Sv
 // ---- Relay：全局由 App 持有（主界面左侧栏入口），曲库发选中难度、编辑器登记当前文档；发布速率恒 1 ----
 const relayHookSrc = readFileSync(root + "editor/hooks/useRelay.ts", "utf8");
 const relayAppSrc = readFileSync(root + "app/App.tsx", "utf8");
+const relayDefaults = libSettings.normalizeCielSettings({});
+ok(!relayDefaults.relayAutoStart && relayDefaults.relayPort === 24050, "Relay defaults to manual start on 24050");
+ok([0,-1,1.5,65536,"123"].every(relayPort => libSettings.normalizeCielSettings({relayPort}).relayPort === 24050), "Invalid Relay ports use the default");
+ok([1,24120,65535].every(relayPort => libSettings.normalizeCielSettings({relayPort}).relayPort === relayPort) && libSettings.normalizeCielSettings({relayAutoStart:true}).relayAutoStart, "Relay preferences survive normalization");
 const relayEditorSrc = readFileSync(root + "editor/EditorShell.tsx", "utf8");
 ok(relayHookSrc.includes("rate: 1") && !/current\.rate/.test(relayHookSrc) && !/\brate\s*:\s*number/.test(relayHookSrc), "relay always publishes NM (rate 1) for already-scaled chart time");
-ok(/useRelay\(relaySource/.test(relayAppSrc) && relayAppSrc.includes("loadChartFor(activeSet.source") && relayAppSrc.includes("relaySource.current = libRelayInput") && (relayAppSrc.match(/\{relayNav\}/g) || []).length === 2 && relayAppSrc.includes("relay.startDetail") && relayAppSrc.includes("relay.dedicatedOnly"), "App owns the global relay: main-interface sidebar button plus library selection publisher");
+ok(/useRelay\(relaySource/.test(relayAppSrc) && relayAppSrc.includes("loadChartFor(activeSet.source") && relayAppSrc.includes("relaySource.current = libRelayInput") && (relayAppSrc.match(/\{relayNav\}/g) || []).length === 2 && relayAppSrc.includes("relay.startDetail") && relayAppSrc.includes("cielSettings.relayPort"), "App owns the global relay: main-interface sidebar button plus library selection publisher");
 ok(!relayEditorSrc.includes("useRelay(") && !relayEditorSrc.includes("relay.toggle") && relayEditorSrc.includes("relaySource.current = {") && relayEditorSrc.includes("relayChanged.current = Date.now()"), "EditorShell only registers its live document as relay source and no longer owns the relay button");
 ok(relayHookSrc.includes("previewing = true") && relayHookSrc.includes("!previewing && current.id") && relayHookSrc.includes("image: pendingImage") && relayHookSrc.includes("pendingImage = undefined"), "relay holds the chart frame until the background preview settles so MMA fetches bg on its one-shot identity change");
 rmSync(dir, { recursive: true, force: true });
