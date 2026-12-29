@@ -1,5 +1,11 @@
 name: Windows release
 on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag
+        required: true
+        type: string
   push:
     tags: ['v*']
 
@@ -8,11 +14,14 @@ permissions:
 
 jobs:
   windows:
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
@@ -20,7 +29,7 @@ jobs:
       - name: Check release version
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Tag must be v$version" }
+          if ($env:RELEASE_TAG -cne "v$version") { throw "Tag must be v$version" }
       - run: npm ci --replace-registry-host=always --no-audit --no-fund
       - name: Build Windows x64 executable
         run: npm run build:desktop
@@ -29,4 +38,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           Copy-Item src-tauri/target/release/ciel.exe Ciel.exe
-          gh release create "$env:GITHUB_REF_NAME" Ciel.exe --verify-tag --prerelease --title "Ciel $env:GITHUB_REF_NAME" --notes "这是一个测试版本。"
+          gh release create "$env:RELEASE_TAG" Ciel.exe --verify-tag --prerelease --title "Ciel $env:RELEASE_TAG" --notes "这是一个测试版本。"
