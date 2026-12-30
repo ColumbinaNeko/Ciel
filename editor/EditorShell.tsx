@@ -384,7 +384,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     }),
     [snap, timeScale],
   );
-  const { getCurrentTime: getMediaTime, playingNow, markSeek } = useEditorClock(clockSnap, trackMatches, durationMs, timeScale);
+  const { getCurrentTime: getMediaTime, playingNow, markSeek, readVisual, isVisualSeekActive: visualSeekActive, beginVisualSeek, cancelVisualSeek } = useEditorClock(clockSnap, trackMatches, durationMs, timeScale);
   const localMsRef = useRef(0);
   const [seekSignal, setSeekSignal] = useState<AudioSeekSignal>({ revision: 0, transition: "instant", targetTime: 0 });
   const bumpSeek = useCallback((targetTime: number, transition: AudioSeekTransition) => {
@@ -393,11 +393,17 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const [localTick, setLocalTick] = useState(0);
   const useMediaClock = trackMatches && durationMs > 0;
   const getCurrentTime = useCallback(() => useMediaClock ? getMediaTime() : localMsRef.current, [useMediaClock, getMediaTime]);
+  /** 画面用的视觉时间：在实时时间上叠一层 seek 缓动，跳转时轨道滑向目标而不是硬切。 */
+  const getVisualCurrentTime = useCallback((frameNow = performance.now()) => readVisual(getCurrentTime(), frameNow), [readVisual, getCurrentTime]);
+  const isVisualSeekActive = useCallback((frameNow = performance.now()) => visualSeekActive(frameNow), [visualSeekActive]);
   const currentMs = clamp(getCurrentTime(), 0, Math.max(totalMs, 1));
   const pendingSeekRef = useRef<number | null>(null);
   const seekTo = useCallback((ms: number, transition: AudioSeekTransition = "instant") => {
     const max = Math.max(0, spanRef.current);
     const target = clamp(Math.round(Number.isFinite(ms) ? ms : 0), 0, max > 0 ? max : Number.MAX_SAFE_INTEGER);
+    const now = performance.now();
+    // 先记下跳转前的画面位置：平滑滚动时轨道从这里滑向目标。
+    const previousVisual = readVisual(getCurrentTime(), now);
     localMsRef.current = target;
     const s = media.getSnapshot();
     // seekTo 的参数是谱面时间；媒体/音频是原始音频时间：音频时间 = 谱面时间 × timeScale。
@@ -409,8 +415,9 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
       pendingSeekRef.current = target;
       setLocalTick((n) => n + 1);
     }
+    beginVisualSeek(previousVisual, target, cielSettings.smoothScrolling ? transition : "instant", now);
     bumpSeek(target, transition);
-  }, [playbackTrackId, bumpSeek, timeScale, markSeek]);
+  }, [playbackTrackId, bumpSeek, timeScale, markSeek, readVisual, getCurrentTime, beginVisualSeek, cielSettings.smoothScrolling]);
 
   // 进入编辑器：拿到媒体控制权（暂停曲库播放，不换曲）。
   useEffect(() => {
@@ -420,9 +427,10 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
 
   // Rate 难度：让音频实际按 PP × timeScale 播放（snapshot.playbackRate 仍是 PP 倍率，界面上的 25/50/75/100% 不变）。
   useEffect(() => {
+    cancelVisualSeek();
     media.setTimeScale(timeScale);
     return () => { media.setTimeScale(media.getSnapshot().track?.rate ?? 1); };
-  }, [timeScale]);
+  }, [timeScale, cancelVisualSeek]);
 
   // 切换难度：旧音源若还在播先暂停；本地游标与待定位归零。
   useEffect(() => {
@@ -430,8 +438,14 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     if (s.playing && s.track?.id !== playbackTrackId) media.pause();
     pendingSeekRef.current = null;
     localMsRef.current = 0;
+    cancelVisualSeek();
     setLocalTick((n) => n + 1);
-  }, [playbackTrackId]);
+  }, [playbackTrackId, cancelVisualSeek]);
+
+  // 关闭「平滑滚动」时，正在进行的视觉缓动立即结束，画面回到实时时钟。
+  useEffect(() => {
+    if (!cielSettings.smoothScrolling) cancelVisualSeek();
+  }, [cielSettings.smoothScrolling, cancelVisualSeek]);
 
   // 音源元数据就绪后，应用按下播放/定位时记录的目标时间。
   useEffect(() => {
@@ -1592,8 +1606,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 previewTime={previewTime}
                 view={view}
                 getCurrentTime={getCurrentTime}
-                getVisualCurrentTime={getCurrentTime}
-                isVisualSeekActive={() => false}
+                getVisualCurrentTime={getVisualCurrentTime}
+                isVisualSeekActive={isVisualSeekActive}
                 isPlaying={playingNow}
                 seekSignal={seekSignal}
                 backgroundUrl={designBgUrl || null}
@@ -1658,8 +1672,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                         previewTime={referenceData.preview}
                         view={view}
                         getCurrentTime={getCurrentTime}
-                        getVisualCurrentTime={getCurrentTime}
-                        isVisualSeekActive={() => false}
+                        getVisualCurrentTime={getVisualCurrentTime}
+                        isVisualSeekActive={isVisualSeekActive}
                         isPlaying={playingNow}
                         seekSignal={seekSignal}
                         backgroundUrl={designBgUrl || null}
@@ -1822,11 +1836,11 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 previewTime={previewTime}
                 duration={graphDuration}
                 getCurrentTime={getCurrentTime}
-                getVisualCurrentTime={getCurrentTime}
-                isVisualSeekActive={() => false}
+                getVisualCurrentTime={getVisualCurrentTime}
+                isVisualSeekActive={isVisualSeekActive}
                 isPlaying={playingNow}
                 seekSignal={seekSignal}
-                smoothScrolling={false}
+                smoothScrolling={settings.smoothScrolling}
                 onSeek={seekTo}
                 sensitivity={1}
                 onSensitivity={noop}

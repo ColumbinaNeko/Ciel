@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
 const dir = mkdtempSync(join(tmpdir(), "ciel-audit-check-"));
 const root = new URL("../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-esbuild.buildSync({ entryPoints: [root + "editor/lib/designReaders.ts", root + "editor/lib/editorClock.ts", root + "editor/useSetRatings.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
+esbuild.buildSync({ entryPoints: [root + "editor/lib/designReaders.ts", root + "editor/lib/editorClock.ts", root + "editor/lib/seekVisualClock.ts", root + "editor/useSetRatings.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
 const railLabels = await import(pathToFileURL(join(dir, "difficultyRail.js")).href);
 const oe = await import(pathToFileURL(join(dir, "osuEdit.js")).href);
 const os = await import(pathToFileURL(join(dir, "osu.js")).href);
@@ -828,16 +828,27 @@ ok(relayHookSrc.includes("rate: 1") && !/current\.rate/.test(relayHookSrc) && !/
 ok(/useRelay\(relaySource/.test(relayAppSrc) && relayAppSrc.includes("loadChartFor(activeSet.source") && relayAppSrc.includes("relaySource.current = libRelayInput") && (relayAppSrc.match(/\{relayNav\}/g) || []).length === 2 && relayAppSrc.includes("relay.startDetail") && relayAppSrc.includes("cielSettings.relayPort"), "App owns the global relay: main-interface sidebar button plus library selection publisher");
 ok(!relayEditorSrc.includes("useRelay(") && !relayEditorSrc.includes("relay.toggle") && relayEditorSrc.includes("relaySource.current = {") && relayEditorSrc.includes("relayChanged.current = Date.now()"), "EditorShell only registers its live document as relay source and no longer owns the relay button");
 ok(relayHookSrc.includes("previewing = true") && relayHookSrc.includes("!previewing && current.id") && relayHookSrc.includes("image: pendingImage") && relayHookSrc.includes("pendingImage = undefined"), "relay holds the chart frame until the background preview settles so MMA fetches bg on its one-shot identity change");
-// ---- 编辑器时钟：媒体快照到达即对齐，避免 0~300ms 的偏差长期滞留（画布看起来比音乐晚） ----
+// ---- 编辑器时钟：媒体快照到达即平滑对齐（临界阻尼残差），避免偏差滞留又不产生回跳 ----
 const clockLib = await import(pathToFileURL(join(dir, "editorClock.js")).href);
 const ec = clockLib.createEditorClock(1000, 0);
 clockLib.readEditorClock(ec, 0);
 clockLib.syncEditorClock(ec, 1000, true, 1, 0);
 ok(clockLib.readEditorClock(ec, 100) === 1100, "editor clock extrapolates between media snapshots");
 clockLib.syncEditorClock(ec, 1180, true, 1, 100);
-ok(clockLib.readEditorClock(ec, 100) === 1180 && clockLib.readEditorClock(ec, 200) === 1280, "editor clock realigns on every new snapshot so a small lag does not linger");
+ok(clockLib.readEditorClock(ec, 100) === 1100, "a new snapshot never jumps the clock backwards (smooth realign)");
 clockLib.syncEditorClock(ec, 1180, true, 1, 200);
-ok(clockLib.readEditorClock(ec, 300) === 1380, "an unchanged snapshot keeps extrapolating without losing time");
+const ec200 = clockLib.readEditorClock(ec, 200);
+const ec300 = clockLib.readEditorClock(ec, 300);
+ok(ec200 > 1240 && ec200 < 1280 && ec300 > 1370 && ec300 < 1380, "snapshot offset is absorbed instead of snapped, and an unchanged snapshot keeps extrapolating");
+ok(Math.abs(clockLib.readEditorClock(ec, 400) - 1480) < 1 && Math.abs(clockLib.readEditorClock(ec, 600) - 1680) < 0.05, "the residual is absorbed quickly so a small lag does not linger");
+// 起播延迟复现：play 后外推 250ms，第一次 timeupdate 给出的真实位置落后 ~52ms——不能向后跳。
+const ecPlay = clockLib.createEditorClock(3001, 0);
+clockLib.syncEditorClock(ecPlay, 3001, true, 1, 0);
+const ecBeforeSnap = clockLib.readEditorClock(ecPlay, 250);
+clockLib.syncEditorClock(ecPlay, 3198.7, true, 1, 250);
+const ecAfterSnap = clockLib.readEditorClock(ecPlay, 250.1);
+ok(Math.abs(ecBeforeSnap - 3251) < 0.01 && ecAfterSnap >= ecBeforeSnap - 0.01 && ecAfterSnap - ecBeforeSnap < 1, "play-start latency realigns without a visible backward jump");
+ok(clockLib.readEditorClock(ecPlay, 300) > ecAfterSnap, "the clock keeps moving forward after absorbing the realign");
 clockLib.syncEditorClock(ec, 1500, false, 1, 300);
 ok(clockLib.readEditorClock(ec, 999) === 1500, "paused editor clock reports the snapshot position");
 clockLib.syncEditorClock(ec, 1500, true, 2, 300);
@@ -858,6 +869,71 @@ clockLib.syncEditorClock(ec, 400, false, 2, 600);
 ok(ec.seekTarget === undefined && ec.seekDeadline === undefined && clockLib.readEditorClock(ec, 610, 900) === 400, "pause cancels a pending live seek");
 const clockHookSrc = readFileSync(root + "editor/hooks/useEditorClock.ts", "utf8");
 ok(clockHookSrc.includes("syncEditorClock(clockRef.current") && clockHookSrc.includes("readEditorClock(clockRef.current") && !clockHookSrc.includes("> 300"), "useEditorClock goes through the realigning pure clock");
+// ---- 平滑滚动：跳转时画面从上一个视觉位置滑向目标，而不是硬切 ----
+const seekLib = await import(pathToFileURL(join(dir, "seekVisualClock.js")).href);
+const svc = seekLib.createSeekVisualClock();
+ok(seekLib.SEEK_EASE_PER_SECOND === 18 && seekLib.SCRUB_EASE_PER_SECOND === 30, "seek glide constants: smooth slower than scrub");
+ok(svc.read(1000, 0) === 1000 && !svc.active(0), "visual clock follows the live time while idle");
+svc.begin(1000, 3000, "smooth", 100);
+ok(svc.read(3000, 100) === 1000, "a smooth seek starts from the previous visual position");
+ok(Math.abs(svc.read(3000, 116.7) - 1000) < 0.06 * 2000, "a smooth seek eases in: the first frame moves only a few percent of the distance");
+const svMid = svc.read(3000, 250);
+ok(svMid > 1000 && svMid < 3000 && svc.active(250), "a smooth seek glides toward the target instead of cutting");
+let svSettleAt = 0;
+for (let t = 260; t < 2000; t += 16) { if (svc.read(3000, t) === 3000 && !svc.active(t)) { svSettleAt = t; break; } }
+ok(svSettleAt > 0 && svSettleAt < 1200, "a smooth seek settles on the target within a second");
+svc.begin(3000, 0, "smooth", 1300);
+ok(svc.read(0, 1300) === 3000 && svc.read(0, 1330) < 3000 && svc.read(0, 1330) > 0, "backward seeks glide from the previous position too");
+svc.begin(svc.read(0, 1400), 500, "instant", 1400);
+ok(svc.read(500, 1400) === 500 && !svc.active(1400), "instant seeks cancel the glide and land immediately");
+svc.begin(1000, 2000, "smooth", 2000);
+ok(svc.active(2000), "glide reports active for the render loops");
+svc.cancel();
+ok(svc.read(2000, 2010) === 2000 && !svc.active(2010), "cancel snaps the visual clock back to the live time");
+svc.begin(1000, 2000, "scrub", 3000);
+const scrubMid = svc.read(2000, 3050);
+svc.begin(1000, 2000, "smooth", 4000);
+const smoothMid = svc.read(2000, 4050);
+ok(scrubMid > smoothMid, "scrub glides faster than smooth");
+// ---- 播放中 seek：飞行期外推、落地后零初速吸收领先量，速度不反向（不出现“先回滑再掉头弹回”） ----
+const playClock = seekLib.createSeekVisualClock();
+const playTarget = 1000 - 138;
+playClock.begin(1000, playTarget, "smooth", 0, 1000);
+const inflightExpected = playTarget + 1000 * 0.03 + 138 * (1 + 18 * 0.03) * Math.exp(-18 * 0.03);
+const inflight = playClock.read(playTarget, 30);
+ok(Math.abs(inflight - inflightExpected) < 1e-6 && inflight > 1000, "a playing seek extrapolates from the target while the decoder is in flight");
+ok(playClock.active(30), "an in-flight playing seek stays active");
+playClock.land(30);
+ok(Math.abs(playClock.read(playTarget, 30) - inflight) < 1e-6, "landing keeps the visual position continuous");
+let playPrev = inflight, playMinStep = Infinity, playMaxStep = -Infinity;
+for (let n = 1; n <= 60; n++) {
+  const t = 30 + n * 16.7;
+  const vis = playClock.read(playTarget + 16.7 * n, t);
+  const step = vis - playPrev;
+  if (step < playMinStep) playMinStep = step;
+  if (step > playMaxStep) playMaxStep = step;
+  playPrev = vis;
+}
+ok(playMinStep > -0.5, "after landing a playing seek never reverses direction (no bounce)");
+ok(playMaxStep < 100, "after landing a playing seek never lurches forward");
+for (let n = 61; n <= 300; n++) { const t = 30 + n * 16.7; playClock.read(playTarget + 16.7 * n, t); }
+ok(!playClock.active(30 + 300 * 16.7), "a playing seek settles back onto live");
+const bigBack = seekLib.createSeekVisualClock();
+bigBack.begin(1000, 734, "smooth", 0, 1000);
+bigBack.land(20);
+let bigPrev = bigBack.read(734, 20), bigMin = Infinity;
+for (let n = 1; n <= 80; n++) { const t = 20 + n * 16.7; const vis = bigBack.read(734 + 16.7 * n, t); bigMin = Math.min(bigMin, vis - bigPrev); bigPrev = vis; }
+ok(bigMin < -0.2, "a large backward playing seek still glides backward smoothly");
+const stillPlay = seekLib.createSeekVisualClock();
+stillPlay.begin(1000, 1000 - 80, "smooth", 0, 500);
+stillPlay.land(10);
+let stillPrev = stillPlay.read(920, 10), stillMax = 0;
+for (let n = 1; n <= 20; n++) { const t = 10 + n * 16.7; const vis = stillPlay.read(920 + 0.5 * 16.7 * n, t); stillMax = Math.max(stillMax, Math.abs(vis - stillPrev)); stillPrev = vis; }
+ok(stillMax < 12, "playback-rate scaling keeps the playing glide bounded when the rate is not 1x");
+const shellVisualSrc = readFileSync(root + "editor/EditorShell.tsx", "utf8");
+ok(shellVisualSrc.includes("getVisualCurrentTime={getVisualCurrentTime}") && shellVisualSrc.includes("isVisualSeekActive={isVisualSeekActive}") && !shellVisualSrc.includes("isVisualSeekActive={() => false}") && shellVisualSrc.includes("smoothScrolling={settings.smoothScrolling}") && shellVisualSrc.includes("beginVisualSeek(previousVisual, target"), "EditorShell wires the seek visual clock into the canvases and bottom timeline");
+ok(clockHookSrc.includes("createSeekVisualClock") && clockHookSrc.includes("readVisual") && clockHookSrc.includes("beginVisualSeek") && clockHookSrc.includes("cancelVisualSeek"), "useEditorClock owns the seek visual clock");
+ok(clockHookSrc.includes("playingNow ? liveRate * 1000 : 0") && clockHookSrc.includes("visualRef.current.land(now)") && clockHookSrc.includes("visualRef.current.land(performance.now())"), "useEditorClock feeds the playback rate to the visual clock and reports landing");
 // ---- 波形缓存：完整 PCM 只保留最近一首，切歌后旧的 AudioBuffer 不再滞留 ----
 const waveformMod = await import(pathToFileURL(join(dir, "waveform.js")).href);
 const oldWindow = globalThis.window, oldFetch = globalThis.fetch;
