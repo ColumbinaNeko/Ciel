@@ -1,14 +1,57 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
+import { homedir } from 'node:os'
 
 // Tauri stamps the executable in place. Only stamp an independent copy.
 const target = resolve('src-tauri/target/installer')
 mkdirSync(resolve(target, 'release'), { recursive: true })
 copyFileSync('src-tauri/target/release/ciel.exe', resolve(target, 'release/ciel.exe'))
-// Tauri loads WebView2Loader.dll next to the executable; cargo puts it beside ciel.exe in the
-// release dir, so the installer payload must carry it too (see bundle.resources in the config).
-copyFileSync('src-tauri/target/release/WebView2Loader.dll', resolve(target, 'release/WebView2Loader.dll'))
+// Tauri loads WebView2Loader.dll next to the executable, so the installer payload must carry it
+// too (see bundle.resources in the config). A clean CI checkout has no copy at target/release:
+// webview2-com-sys puts one in its build output (and the crate ships one in the cargo registry).
+function findWebView2Loader() {
+  const releaseDir = resolve('src-tauri/target/release')
+  const direct = resolve(releaseDir, 'WebView2Loader.dll')
+  if (existsSync(direct)) return direct
+  const newest = (paths) => paths
+    .filter((file) => existsSync(file))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
+  const buildRoot = resolve(releaseDir, 'build')
+  if (existsSync(buildRoot)) {
+    const candidates = []
+    for (const entry of readdirSync(buildRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('webview2-com-sys')) continue
+      const pkgDir = resolve(buildRoot, entry.name)
+      candidates.push(resolve(pkgDir, 'out/x64/WebView2Loader.dll'))
+      // cargo 的构建输出常带一层指纹目录：build/webview2-com-sys/<hash>/out/x64/
+      for (const child of readdirSync(pkgDir, { withFileTypes: true })) {
+        if (child.isDirectory()) candidates.push(resolve(pkgDir, child.name, 'out/x64/WebView2Loader.dll'))
+      }
+    }
+    const fromBuild = newest(candidates)
+    if (fromBuild) return fromBuild
+  }
+  const registryRoot = resolve(process.env.CARGO_HOME || resolve(homedir(), '.cargo'), 'registry/src')
+  if (existsSync(registryRoot)) {
+    const fromRegistry = []
+    for (const index of readdirSync(registryRoot, { withFileTypes: true })) {
+      if (!index.isDirectory()) continue
+      const indexDir = resolve(registryRoot, index.name)
+      for (const crate of readdirSync(indexDir, { withFileTypes: true })) {
+        if (!crate.isDirectory() || !crate.name.startsWith('webview2-com-sys-')) continue
+        const dll = resolve(indexDir, crate.name, 'x64/WebView2Loader.dll')
+        if (existsSync(dll)) fromRegistry.push(dll)
+      }
+    }
+    const found = newest(fromRegistry)
+    if (found) return found
+  }
+  return null
+}
+const webView2Loader = findWebView2Loader()
+if (!webView2Loader) throw new Error('WebView2Loader.dll not found (looked in target/release, webview2-com-sys build output and cargo registry)')
+copyFileSync(webView2Loader, resolve(target, 'release/WebView2Loader.dll'))
 execFileSync(process.execPath, [
   'node_modules/@tauri-apps/cli/tauri.js', 'bundle', '--ci', '--bundles', 'nsis',
   '--config', 'src-tauri/tauri.installer.conf.json',
