@@ -14,6 +14,12 @@ export type OsuNote = {
   time: number;
   type: number;
   hitsound: number;
+  /** 逐音符采样段（HitObjects 第 6 列 `normalSet:additionSet:sampleIndex:sampleVolume:fileName`）。 */
+  sampleSet: number;
+  additionSet: number;
+  sampleIndex: number;
+  sampleVolume: number;
+  sampleFile: string;
   /** 长条的尾时间；rice 为 null。来源是 hold 行末字段的 endTime 部分。 */
   endTime: number | null;
   isHold: boolean;
@@ -117,8 +123,8 @@ export function parseOsu(text: string): OsuChart {
       continue;
     }
     if (section === "events") {
-      // 0,0,"bg.jpg",0,0
-      const m = line.match(/^0\s*,\s*0\s*,\s*"([^"]+)"/);
+      // 0,0,"bg.jpg",0,0  |  0,Background,0,0,"bg.jpg"
+      const m = line.match(/^0\s*,\s*0\s*,\s*"([^"]+)"/) ?? line.match(/^0\s*,\s*Background\s*,\s*0\s*,\s*(?:-?\d+\s*,\s*)?"([^"]+)"/i);
       if (m && !backgroundFilename) backgroundFilename = m[1];
       continue;
     }
@@ -162,6 +168,9 @@ export function parseOsu(text: string): OsuChart {
         const parsed = num(tail, NaN);
         endTime = Number.isFinite(parsed) ? parsed : null;
       }
+      // The 6th column carries per-note samples: holds pack endTime in front of the five sample fields.
+      const sampleParts = (c[5] ?? "").split(":");
+      const sample = isHold ? sampleParts.slice(1) : sampleParts;
       notes.push({
         index: notes.length,
         x,
@@ -169,6 +178,11 @@ export function parseOsu(text: string): OsuChart {
         time,
         type,
         hitsound: num(c[4], 0),
+        sampleSet: Math.round(num(sample[0], 0)),
+        additionSet: Math.round(num(sample[1], 0)),
+        sampleIndex: Math.round(num(sample[2], 0)),
+        sampleVolume: Math.round(num(sample[3], 0)),
+        sampleFile: (sample.length > 4 ? sample.slice(4).join(":") : "").trim(),
         endTime,
         isHold,
         column: 0,

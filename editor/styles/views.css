@@ -36,7 +36,7 @@
   border-radius: 2px;
   background: var(--ce-accent);
 }
-:where(.ce-root) .ui-tab:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: -2px; }
+:where(.ce-root) .ui-tab:focus-visible { outline: none; }
 
 :where(.ce-root) .ui-chip {
   display: inline-flex;
@@ -57,7 +57,7 @@
 }
 :where(.ce-root) .ui-chip:hover:not(:disabled) { background: var(--ce-control-hover); color: rgb(var(--ce-slate-200)); }
 :where(.ce-root) .ui-chip[aria-pressed="true"] { border-color: transparent; background: rgb(255 255 255 / 12%); color: #ffffff; }
-:where(.ce-root) .ui-chip:focus-visible { outline: 2px solid var(--ce-control-focus); outline-offset: 2px; }
+:where(.ce-root) .ui-chip:focus-visible { outline: none; }
 :where(.ce-root) .ui-chip:disabled { cursor: not-allowed; opacity: 0.4; }
 
 :where(.ce-root) .ui-surface {

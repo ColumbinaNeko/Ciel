@@ -172,7 +172,7 @@ function SkillsetStrip({ updating, collapsed, onToggleCollapsed, points, duratio
   return (
     <div className="w-full select-none">
       <div className="flex items-center gap-2.5 overflow-hidden whitespace-nowrap pl-1.5 pr-2 text-2xs leading-none text-slate-400" style={{ height: HEADER_HEIGHT }}>
-        <button type="button" onClick={onToggleCollapsed} aria-expanded={!collapsed} aria-label={pressLabel} title={pressLabel} className="flex items-center gap-1 rounded px-1 py-px text-2xs leading-none font-medium text-slate-400 transition duration-[var(--ce-motion-quick)] hover:bg-white/[0.06] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+        <button type="button" onClick={onToggleCollapsed} aria-expanded={!collapsed} aria-label={pressLabel} title={pressLabel} className="flex items-center gap-1 rounded px-1 py-px text-2xs leading-none font-medium text-slate-400 transition duration-[var(--ce-motion-quick)] hover:bg-white/[0.06] hover:text-slate-100 focus-visible:bg-white/[0.06] focus-visible:outline-none">
           <ChevronDownIcon className={"h-3 w-3 transition-transform duration-[var(--ce-motion-enter)] ease-[var(--ce-ease-emphasized)] " + (collapsed ? "rotate-180" : "")} />
           {t("skillset.title")}
         </button>
@@ -197,7 +197,7 @@ function SkillsetStrip({ updating, collapsed, onToggleCollapsed, points, duratio
       <div
         ref={stripRef}
         data-skill-bars=""
-        className="relative w-full rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
+        className="relative w-full rounded-sm focus-visible:outline-none"
         style={{ height: BARS_HEIGHT }}
         data-editor-keys="own"
         tabIndex={!collapsed && supported && bars.length > 0 ? 0 : -1}

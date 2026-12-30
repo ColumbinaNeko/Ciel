@@ -153,7 +153,7 @@ export function TransportBar({
         disabled={playDisabled}
         aria-label={playing ? t("transport.pause") : t("transport.play")}
         title={playTitle}
-        className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full bg-accent text-accent-on transition duration-[var(--ce-motion-quick)] hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40"
+        className="grid h-[26px] w-[26px] shrink-0 place-items-center rounded-full bg-accent text-accent-on transition duration-[var(--ce-motion-quick)] hover:bg-accent-soft focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
       >
         {playing ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
       </button>
@@ -178,7 +178,7 @@ export function TransportBar({
           <button
             type="button"
             onClick={copyClock}
-            className={"cursor-pointer rounded-md px-1 font-semibold transition duration-[var(--ce-motion-quick)] hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent " + (copied ? "text-accent" : "text-slate-100")}
+            className={"cursor-pointer rounded-md px-1 font-semibold transition duration-[var(--ce-motion-quick)] hover:bg-white/[0.06] focus-visible:bg-white/[0.08] focus-visible:outline-none " + (copied ? "text-accent" : "text-slate-100")}
             title={getSelectionTimestamp ? t("transport.copySelTimestamp") : t("transport.copyTimestamp")}
           >
             {formatOsuClock(shownMs)}

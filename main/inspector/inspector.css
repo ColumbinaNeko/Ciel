@@ -140,9 +140,7 @@
 
 .ci-inspector button:focus-visible,
 .ci-toggle:focus-visible {
-  outline: 2px solid #7c93e8;
-  outline: 2px solid var(--ci-accent, #7c93e8);
-  outline-offset: 2px;
+  outline: none;
 }
 
 .ci-sr {

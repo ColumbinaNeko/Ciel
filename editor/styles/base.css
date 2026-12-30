@@ -82,6 +82,9 @@ html:has(.ce-root), body:has(.ce-root) { overflow: hidden; }
 :where(.ce-root) button, :where(.ce-root) select { text-transform: none; }
 :where(.ce-root) button, :where(.ce-root) input[type="button"], :where(.ce-root) input[type="reset"], :where(.ce-root) input[type="submit"] { -webkit-appearance: button; background-color: transparent; background-image: none; }
 :where(.ce-root) :-moz-focusring { outline: auto; }
+:where(.ce-root) button:focus-visible,
+:where(.ce-root) select:focus-visible,
+:where(.ce-root) [tabindex]:focus-visible { outline: none; }
 :where(.ce-root) :-moz-ui-invalid { box-shadow: none; }
 :where(.ce-root) progress { vertical-align: baseline; }
 :where(.ce-root) ::-webkit-inner-spin-button, :where(.ce-root) ::-webkit-outer-spin-button { height: auto; }

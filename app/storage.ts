@@ -5,6 +5,7 @@ import {
   parseStorageFiles,
   serializeStorageFiles,
   STORAGE_LAYOUT_FILES,
+  STORE_SCHEMA_VERSION,
   WEB_STORAGE_FILE_PREFIX,
   type StorageEntryMap,
 } from "./storageLayout";
@@ -27,19 +28,23 @@ let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let dirty = false;
 let changeVersion = 0;
 let flushInFlight: Promise<boolean> | null = null;
+let desktopWriteError = "";
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let webFileCache: Record<string, string> = {};
 let webManifest: WebManifest | null = null;
 let webGenerationSeq = 0;
 const PREVIOUS = "ciel_data.txn.previous";
 let blocked = "";
-export const storageWarning = () => blocked;
+export const storageWarning = () => blocked || desktopWriteError;
 const damaged = "存储数据不完整，已暂停写入。请先备份数据并检查存储目录。";
+/** 桌面 store 的乐观并发 token（manifest generation）；保存成功后更新，发现磁盘被别的实例更新时暂停写入。 */
+let desktopGeneration: string | null = null;
 
 function validFiles(files: Record<string,string>): boolean {
   try {
     const parsed = Object.fromEntries(STORAGE_LAYOUT_FILES.map(path => [path, JSON.parse(files[path])]));
     if (!Object.values(parsed).every(isRecord)) return false;
-    if (parsed["meta.json"].app !== "Ciel" || parsed["meta.json"].schemaVersion !== 1) return false;
+    if (parsed["meta.json"].app !== "Ciel" || parsed["meta.json"].schemaVersion !== STORE_SCHEMA_VERSION) return false;
     if (!isRecord(parsed["editor/bookmarks.json"].documents) || !isRecord(parsed["editor/versions.json"].documents)
       || !isRecord(parsed["editor/rate-diffs.json"].folders) || !isRecord(parsed["extra/entries.json"].entries)) return false;
     const { documents: charts = {} } = parsed["library/charts.json"];
@@ -264,12 +269,24 @@ export async function initDesktopStorage(): Promise<void> {
     loaded = await host.invoke("ciel_store_load");
   } catch (error) {
     fileMode = true; blocked = damaged;
+    const message = String(error);
+    if (/^store-(pointer|unavailable|migration|format|backup):/.test(message)) {
+      // Abort before mounting the library or attempting first-run migration.
+      throw new Error(message);
+    }
     console.warn("[ciel] desktop store load failed", error);
     return;
   }
   fileMode = true;
   const files = isRecord(loaded) ? stringRecord(loaded.files) : {};
   const legacyRaw = isRecord(loaded) && typeof loaded.legacy === "string" ? loaded.legacy : null;
+  desktopGeneration = isRecord(loaded) && typeof loaded.generation === "string" ? loaded.generation : null;
+  if (files["meta.json"]) {
+    let meta: { schemaVersion?: unknown } | null = null;
+    try { meta = JSON.parse(files["meta.json"]); } catch { meta = null; }
+    // Corrupt meta.json is damage (handled by the blocked/export path below), not an incompatible format.
+    if (meta && meta.schemaVersion !== STORE_SCHEMA_VERSION) throw new Error("store-format:meta.json");
+  }
   if (Object.keys(files).length && !validFiles(files)) blocked = damaged;
   let entries: StorageEntryMap | null = null;
   let needsFlush = false;
@@ -303,6 +320,15 @@ function scheduleFlush(): void {
   flushTimer = setTimeout(() => { flushTimer = null; void flushDesktopStorage(); }, 200);
 }
 
+/** 桌面写入失败（磁盘满/权限/杀软占用等）后自动退避重试，成功后清除告警。 */
+function scheduleDesktopRetry(): void {
+  if (retryTimer !== null) return;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (fileMode && dirty && !blocked) void flushDesktopStorage();
+  }, 2500);
+}
+
 /** 同一时刻只允许一笔桌面提交；写到一半来的新修改会在本轮返回后作为下一批继续写，绝不并发覆盖。 */
 async function writeDesktopSnapshots(): Promise<boolean> {
   while (dirty) {
@@ -312,10 +338,21 @@ async function writeDesktopSnapshots(): Promise<boolean> {
     const host = tauriHost();
     try {
       if (!host?.invoke) throw new Error("no host");
-      await host.invoke("ciel_store_save", { files });
+      const saved: unknown = await host.invoke("ciel_store_save", { files, expectedGeneration: desktopGeneration });
+      if (typeof saved === "string") desktopGeneration = saved;
+      desktopWriteError = "";
     } catch (error) {
+      const message = String(error);
+      if (message.includes("store-external-change")) {
+        // Another Ciel instance updated the store after we loaded it; never overwrite its data.
+        blocked = "另一个 Ciel 实例已更新了数据，已暂停写入以避免覆盖。请重启 Ciel。";
+        console.warn("[ciel] desktop store conflict", error);
+        return false;
+      }
       dirty = true;
+      desktopWriteError = "存储写入失败，正在自动重试。请检查磁盘空间与数据目录权限。";
       console.warn("[ciel] desktop store save failed", error);
+      scheduleDesktopRetry();
       return false;
     }
     // 提交期间又有写入：保留 dirty，下一轮提交最新快照；本次调用返回前会把最新批也写完。

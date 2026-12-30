@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
 const dir = mkdtempSync(join(tmpdir(), "ciel-audit-check-"));
 const root = new URL("../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-esbuild.buildSync({ entryPoints: [root + "editor/lib/editorClock.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
+esbuild.buildSync({ entryPoints: [root + "editor/lib/designReaders.ts", root + "editor/lib/editorClock.ts", root + "editor/useSetRatings.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
 const railLabels = await import(pathToFileURL(join(dir, "difficultyRail.js")).href);
 const oe = await import(pathToFileURL(join(dir, "osuEdit.js")).href);
 const os = await import(pathToFileURL(join(dir, "osu.js")).href);
@@ -22,6 +22,43 @@ const libKeys = await import(pathToFileURL(join(dir, "libraryKeybinds.js")).href
 const libCmdsMod = await import(pathToFileURL(join(dir, "libraryCommands.js")).href);
 const storeLayout = await import(pathToFileURL(join(dir, "storageLayout.js")).href);
 let pass = 0, fail = 0; const ok = (c, name) => { if (c) pass++; else { fail++; console.error("FAIL", name); } };
+esbuild.buildSync({ entryPoints: [root + "app/releaseCheck.ts"], format: "esm", outdir: dir });
+const { newerRelease } = await import(pathToFileURL(join(dir, "releaseCheck.js")).href);
+{
+  esbuild.buildSync({ entryPoints: [root + "app/devDiagnostics.ts"], bundle: true, platform: "node", format: "esm", outdir: dir });
+  const debug = await import(pathToFileURL(join(dir, "devDiagnostics.js")).href);
+  const originalWindow = globalThis.window;
+  const originalWarn = console.warn;
+  globalThis.window = new EventTarget();
+  const stop = debug.installDiagnostics();
+  try {
+    debug.installDiagnostics();
+    const emit = (type, props) => window.dispatchEvent(Object.assign(new Event(type), props));
+    const error = new TypeError("private chart");
+    error.stack = "TypeError: private chart\n at http://localhost:5174/editor/EditorShell.tsx?token=private:18:7";
+    emit("error", { error });
+    emit("unhandledrejection", { reason: "private folder" });
+    emit("ciel:dev-seek", { detail: 1234.5 });
+    const data = JSON.stringify(debug.diagnostics());
+    ok(!data.includes("private") && data.includes("EditorShell.tsx:18:7"), "dev diagnostics retain code locations without arbitrary messages or queries");
+    ok(debug.diagnostics().events.length === 4 && data.includes("1235 ms"), "dev listeners register once and log seek targets");
+    for (let i = 0; i < 103; ++i) debug.markEvent();
+    ok(debug.diagnostics().events.length === 100 && debug.diagnostics().events.every(e => e.event === "marker"), "dev event history evicts old entries");
+    debug.clearEvents();
+    stop();
+    emit("error", { error });
+    ok(!debug.diagnostics().events.length && console.warn === originalWarn, "dev logger clears and releases listeners and console hooks");
+  } finally {
+    stop();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+}
+const releaseAsset = tag_name => ({ tag_name, assets: [{ name: "Ciel.exe" }] });
+ok(newerRelease("1.0.0-alpha.2", [{tag_name: "v1.0.0-alpha.3", assets: [{name:"Ciel-Setup.exe"}]}]) === "v1.0.0-alpha.3", "recognise installer-only test releases");
+ok(newerRelease("1.0.0-alpha.2", ["v1.0.0-alpha.10", "v1.0.0-alpha.9"].map(releaseAsset)) === "v1.0.0-alpha.10", "release comparison uses numeric prerelease order");
+ok(newerRelease("1.0.0-beta.9", [releaseAsset("v1.0.0"),releaseAsset("v1.0.0-rc.2")]) === "v1.0.0", "stable release wins over rc");
+ok(newerRelease("1.0.0", [releaseAsset("v1.0.0"), { ...releaseAsset("v2.0.0"), draft: true }, { tag_name: "v3.0.0" }, releaseAsset("invalid")]) === null, "skip drafts, unsupported tags and missing executables");
 const src = ["osu file format v14", "", "[General]", "AudioFilename: a.mp3", "PreviewTime: 2000", "Mode: 3", "", "[Metadata]", "Title:Test Song", "Artist:Test Artist", "Creator:Mapper", "Version:Hard", "", "[Difficulty]", "CircleSize:4", "OverallDifficulty:8", "HPDrainRate:8", "", "[TimingPoints]", "1328.614,500,4,1,0,100,1,8", "2000,-50,4,1,0,100,0,0", "", "[HitObjects]", "64,192,2000,1,0,0:0:0:0:", "448,192,2000,1,0,0:0:0:0:"].join("\n");
 const chart = os.parseOsu(src);
 ok(Math.abs(chart.timingPoints[0].time - 1328.614) < 1e-9, "parse keeps fractional timing time");
@@ -411,7 +448,34 @@ ok(chartVideo("[Events]\nVideo,240,clip.avi")?.offsetMs === 240, "unquoted video
 ok(!chartVideo('[Events]\nVideo,0,"../x.mp4"') && !chartVideo('[HitObjects]\n1,2,3,4,5'), "reject video traversal and unrelated sections");
 ok(oe.removeVideoEvents(numericVideo) === "[Events]\n[HitObjects]\n1,2,3,4,5" && !oe.writeVideoEvent(numericVideo,"new.mp4",0).includes("a,b"), "replace numeric video only within Events");
 ok(oe.writeVideoEvent(src, "v.mp4", -500).includes('Video,-500,"v.mp4"'), "video event offset keeps negative values instead of clamping to zero");
-ok(editSrc2.includes("const designReadSeqRef = useRef({ audio: 0, background: 0, video: 0 });") && editSrc2.includes("if (seq !== designReadSeqRef.current.video) return;") && editSrc2.includes("reportDesignReadFailed") && editSrc2.includes("shell.designReadFailed") && editSrc2.includes("designReadSeqRef.current.background += 1; setDesignBg(null)"), "design asset reads cancel stale requests per asset type, invalidate on remove/revert, and report read failures");
+{
+  const { DesignReaders } = await import(pathToFileURL(join(dir, "designReaders.js")).href);
+  const original = globalThis.FileReader;
+  const jobs = [], results = [];
+  globalThis.FileReader = class {
+    readAsDataURL(file) { this.result = file; jobs.push(this); }
+    abort() { this.aborted = true; }
+  };
+  try {
+    const readers = new DesignReaders();
+    const read = (slot, name) => readers.read(slot, name, value => results.push(value), () => results.push("error"));
+    read("video", "old");
+    const late = jobs[0].onload;
+    read("audio", "music");
+    read("video", "new");
+    late();
+    jobs[2].onload();
+    ok(jobs[0].aborted && !jobs[1].aborted && results.join() === "new", "replacing video cancels only its previous read and ignores late completion");
+    read("background", "image");
+    jobs[3].onerror();
+    readers.clear();
+    ok(jobs[1].aborted && !jobs[1].onload && results.join() === "new,error", "cleanup aborts pending audio without reporting a false read error");
+  } finally {
+    if (original === undefined) delete globalThis.FileReader;
+    else globalThis.FileReader = original;
+  }
+}
+
 ok(vZh.includes('"shell.designReadFailed"') && vEn.includes('"shell.designReadFailed"'), "design read failure copy exists in zh and en");
 const cleanSuite = { folder: "F", diffs: [mkDiff("clean.osu", "CLEAN"), mkDiff("cur.osu", "CUR")] };
 const cleanRaw = src.replace("AudioFilename: a.mp3", "AudioFilename: old-clean.mp3");
@@ -498,7 +562,9 @@ const appText = readFileSync(root + "app/App.tsx", "utf8");
 ok(!appText.includes("Keep list selection in step"), "playback no longer rewrites library selection");
 ok(appText.includes("曲库高亮跟随实际播放") && appText.includes("set={playingSet ?? activeSet}") && appText.includes('action !== "playPause" && action !== "confirm" && controlOwnsKey(event)') && appText.includes("snap.track.id === selectedTrackId"), "library selection follows track changes, Space targets the selected track when different from playback, and Enter confirm bypasses stale focused buttons");
 const libraryCssText = readFileSync(root + "main/styles.css", "utf8");
-ok(libraryCssText.includes(".ciel-main .cm-row:focus-visible") && libraryCssText.includes("outline: none;") && libraryCssText.includes("--ciel-accent, #98acff"), "library rows suppress the native black focus ring and other buttons use a theme-colored focus outline");
+ok(libraryCssText.includes(".ciel-main .cm-row:focus-visible") && libraryCssText.includes(".ciel-main button:focus-visible") && libraryCssText.includes(".ciel-main a:focus-visible") && /\.ciel-main button:focus-visible,[\s\S]{0,200}?outline: none;/.test(libraryCssText), "library rows and plain buttons draw no focus outline (only subtle background feedback)");
+const exitFocusCss = readFileSync(root + "shared/exitDialog.css", "utf8");
+ok(exitFocusCss.includes("dialog.ciel-exit .ciel-exit-actions button:focus { outline: 2px solid #acbffd; outline-offset: 2px; }"), "exit confirmation dialogs keep a visible focus outline on their buttons");
 const settingsText = readFileSync(root + "shared/settings.ts", "utf8");
 const settingsStoreText = readFileSync(root + "main/settings/store.ts", "utf8");
 const settingsMediaText = readFileSync(root + "app/settingsMedia.ts", "utf8");
@@ -652,6 +718,12 @@ const broken = await freshStore("broken");
 ok(!broken.writeStorage("ciel.language","en") && db.get(currentKey)==="{bad", "no valid generation prevents writes");
 globalThis.localStorage = oldStorage;
 globalThis.window = fakeDesktopWindow;
+for (const reason of ["store-pointer", "store-unavailable", "store-migration", "store-format", "store-backup"]) {
+  const commands = [];
+  globalThis.__TAURI_INTERNALS__ = { invoke: async cmd => { commands.push(cmd); throw reason + ":X:/example"; } };
+  const failure = await freshStore(reason).then(() => null, e => e.message);
+  ok(failure === reason + ":X:/example" && commands.join() === "ciel_store_load", reason + " stops desktop boot before first-run import");
+}
 const stMod = await import(pathToFileURL(join(dir, "storage.js")).href);
 let storeFiles = null;
 globalThis.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => { if (cmd === "ciel_store_load") return { files: {}, legacy: null }; if (cmd === "ciel_store_save") { storeFiles = args.files; return null; } throw new Error("unexpected " + cmd); } };
@@ -770,6 +842,20 @@ clockLib.syncEditorClock(ec, 1500, false, 1, 300);
 ok(clockLib.readEditorClock(ec, 999) === 1500, "paused editor clock reports the snapshot position");
 clockLib.syncEditorClock(ec, 1500, true, 2, 300);
 ok(clockLib.readEditorClock(ec, 400) === 1700, "a playback-rate change realigns and runs at the new rate");
+ec.seekTarget = 800;
+ec.seekDeadline = 5000;
+clockLib.syncEditorClock(ec, 800, true, 2, 410);
+ok(clockLib.readEditorClock(ec, 500, 800, true) === 800 && clockLib.readEditorClock(ec, 570, 800, true) === 800, "seek target holds while the decoder is still seeking");
+ok(clockLib.readEditorClock(ec, 580, 812, false) === 812 && ec.seekTarget === undefined && clockLib.readEditorClock(ec, 590) === 832, "seek resumes extrapolation from actual playback once the decoder lands");
+// 向后 seek 时旧位置天然 > target，落地前的旧 live 不能解除锁定（播放中跳转闪回旧位置的真回归）。
+ec.seekTarget = 400; ec.seekDeadline = 5000;
+ok(clockLib.readEditorClock(ec, 600, 900, true) === 400 && clockLib.readEditorClock(ec, 620, 900, false) === 400, "stale pre-seek position never releases a backward seek early");
+ok(clockLib.readEditorClock(ec, 630, 420, false) === 420 && ec.seekTarget === undefined, "backward seek releases once the decoder reaches the target");
+ec.seekTarget = 400; ec.seekDeadline = 10;
+ok(clockLib.readEditorClock(ec, 700, 900, false) === 900 && ec.seekTarget === undefined, "a seek that never lands releases at its deadline and adopts the real position");
+ec.seekTarget = 400;
+clockLib.syncEditorClock(ec, 400, false, 2, 600);
+ok(ec.seekTarget === undefined && ec.seekDeadline === undefined && clockLib.readEditorClock(ec, 610, 900) === 400, "pause cancels a pending live seek");
 const clockHookSrc = readFileSync(root + "editor/hooks/useEditorClock.ts", "utf8");
 ok(clockHookSrc.includes("syncEditorClock(clockRef.current") && clockHookSrc.includes("readEditorClock(clockRef.current") && !clockHookSrc.includes("> 300"), "useEditorClock goes through the realigning pure clock");
 // ---- 波形缓存：完整 PCM 只保留最近一首，切歌后旧的 AudioBuffer 不再滞留 ----
@@ -787,12 +873,78 @@ try {
   ok(waveformFetches === 3, "waveform cache evicts the previous audio's full PCM after switching songs");
   const wf = await waveformMod.decodeWaveform("https://example.invalid/a.mp3", 4);
   ok(wf && wf.peaks.length === 4 && wf.buffer && wf.durationMs === 500, "waveform decode still returns peaks and the decoded buffer");
+  let calls = 0, concurrent = 0, peak = 0;
+  globalThis.fetch = async () => ({ ok: ++calls > 1, arrayBuffer: async () => new ArrayBuffer(16) });
+  ok(!await waveformMod.decodeWaveform("retry") && !!await waveformMod.decodeWaveform("retry"), "failed waveform fetch is retryable");
+  window.AudioContext = class {
+    async decodeAudioData() {
+      peak = Math.max(peak, ++concurrent);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return wf.buffer;
+    }
+    async close() { concurrent--; }
+  };
+  const first = waveformMod.decodeWaveform("slow");
+  await new Promise(resolve => setTimeout(resolve, 1));
+  const jobs = await Promise.all([first, ...Array.from({length:11}, (_,i) => waveformMod.decodeWaveform("switch"+i))]);
+  ok(peak === 1 && !concurrent && jobs.filter(Boolean).length === 1 && jobs.at(-1), "rapid switches serialize decoding and discard obsolete results");
+  waveformMod.releaseWaveform();
+  esbuild.buildSync({ entryPoints: [root+"main/mapping/audioConcat.ts",root+"editor/storyboard/scene.ts"], bundle:true, platform:"node", format:"esm", outdir:dir, entryNames:"[name]" });
+  const {marathonBlocks} = await import(pathToFileURL(join(dir,"audioConcat.js")).href);
+  const parts = [{url:"a",durationMs:100},{url:"b",durationMs:1200}];
+  let samples = 0, largest = 0;
+  const before = calls;
+  for await (const block of marathonBlocks(parts, 100)) {
+    if (!samples) ok(calls === before+1, "marathon decodes only the first track before encoding");
+    samples += block[0].length;
+    largest = Math.max(largest, block[0].length);
+  }
+  ok(samples === 44100*2.4 && largest <= 44100 && parts[0].durationMs === 1000, "bounded audio blocks align with minimum chart span");
+  globalThis.fetch = async () => ({ok:false});
+  let rejected = false;
+  try { await marathonBlocks(parts,100).next(); } catch { rejected = true; }
+  ok(rejected, "bad audio cannot silently produce a partial marathon");
+  const {Storyboard} = await import(pathToFileURL(join(dir,"scene.js")).href);
+  const doc = globalThis.document, image = globalThis.Image;
+  try {
+    globalThis.document = {createElement:()=>({})};
+    globalThis.Image = class {naturalWidth=3840; naturalHeight=2160; removeAttribute(){}};
+    const scene = new Storyboard([], p=>p, ()=>{});
+    for (let i=0;i<8;i++) scene.image("img"+i);
+    for (const item of [...scene.images.values()]) item.onload();
+    ok(scene.pixels <= 32000000 && scene.images.size === 3 && !scene.pending, "concurrent image completions respect storyboard pixel budget");
+    scene.clear();
+    ok(!scene.images.size && !scene.pixels && !scene.retryAt.size, "storyboard release drops images and retry state");
+  } finally { globalThis.document=doc; globalThis.Image=image; }
 } finally {
   globalThis.window = oldWindow;
   globalThis.fetch = oldFetch;
 }
 const waveformSrc = readFileSync(root + "media/waveform.ts", "utf8");
 ok(waveformSrc.includes("MAX_CACHE_ENTRIES = 1") && waveformSrc.includes("cache.delete(oldest)") && waveformSrc.includes("cache.delete(key)"), "waveform PCM cache is bounded to the most recent audio");
+// ---- A1: per-note 采样段在 parse → ManiaNote → serialize 的 round-trip ----
+const ratingsMod = await import(pathToFileURL(join(dir, "useSetRatings.js")).href);
+const sampleSrc = [
+  "osu file format v14", "", "[General]", "AudioFilename: a.mp3", "Mode: 3", "",
+  "[Metadata]", "Title:Sample", "Artist:A", "Creator:C", "Version:Hard", "",
+  "[Difficulty]", "CircleSize:4", "OverallDifficulty:8", "HPDrainRate:8", "",
+  "[TimingPoints]", "1000,500,4,1,0,100,1,8", "",
+  "[HitObjects]",
+  "64,192,1000,1,0,2:3:5:60:custom-a.wav",
+  "192,192,1500,128,0,2200:1:2:7:80:hold-sample.ogg", "",
+].join("\n");
+const sampleChart = os.parseOsu(sampleSrc);
+const s0 = sampleChart.notes[0], s1 = sampleChart.notes[1];
+ok(s0.sampleSet === 2 && s0.additionSet === 3 && s0.sampleIndex === 5 && s0.sampleVolume === 60 && s0.sampleFile === "custom-a.wav",
+  "parseOsu keeps per-note sample fields on rice notes");
+ok(s1.endTime === 2200 && s1.sampleSet === 1 && s1.additionSet === 2 && s1.sampleIndex === 7 && s1.sampleVolume === 80 && s1.sampleFile === "hold-sample.ogg",
+  "parseOsu keeps per-note sample fields on holds");
+const sampleNotes = ratingsMod.chartToManiaNotes(sampleChart);
+ok(sampleNotes[0].sampleSet === 2 && sampleNotes[0].additionSet === 3 && sampleNotes[0].sampleFile === "custom-a.wav" && sampleNotes[1].sampleVolume === 80 && sampleNotes[1].sampleFile === "hold-sample.ogg",
+  "chartToManiaNotes carries per-note samples into ManiaNote");
+const sampleText = oe.serializeOsuText(sampleSrc, sampleNotes, 4);
+ok(sampleText.includes("64,192,1000,1,0,2:3:5:60:custom-a.wav") && sampleText.includes("192,192,1500,128,0,2200:1:2:7:80:hold-sample.ogg"),
+  "serializeOsuText writes the per-note sample fields back unchanged");
 rmSync(dir, { recursive: true, force: true });
 if (fail) { console.error("check:audit " + pass + " passed, " + fail + " failed"); process.exit(1); }
 console.log("check:audit " + pass + " passed, 0 failed");

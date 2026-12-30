@@ -1,7 +1,7 @@
 {
   "name": "ciel",
   "private": true,
-  "version": "1.0.0-alpha.1",
+  "version": "1.0.0-alpha.3",
   "license": "MIT",
   "author": "ColumbinaNeko (https://github.com/ColumbinaNeko)",
   "repository": {
@@ -17,6 +17,8 @@
     "dev:web": "vite --open=false",
     "dev:desktop": "npm run tauri -- dev",
     "build:desktop": "npm run tauri -- build --no-bundle",
+    "build:installer": "npm run build:desktop && npm run bundle:installer",
+    "bundle:installer": "node scripts/bundle-installer.mjs",
     "tauri": "tauri",
     "check:core": "node scripts/check-core.mjs",
     "check:formats": "node scripts/check-formats.mjs",

@@ -703,6 +703,8 @@ struct StoreLocation {
 struct StoreLoad {
     files: BTreeMap<String, String>,
     legacy: Option<String>,
+    /// 本次读取到的 manifest generation（空串表示无 manifest/平铺旧布局），保存时作为乐观并发 token 回传。
+    generation: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -732,13 +734,20 @@ fn store_pointer_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("storage-location.json"))
 }
 
-fn read_store_pointer(app: &tauri::AppHandle) -> Option<PathBuf> {
-    let path = store_pointer_path(app).ok()?;
-    let raw = fs::read_to_string(path).ok()?;
-    let pointer: StorePointer = serde_json::from_str(&raw).ok()?;
+fn read_store_pointer(path: &Path) -> Result<Option<PathBuf>, String> {
+    // Only a missing pointer means "use defaults". Never initialise a second store on an I/O error.
+    let invalid = || format!("store-pointer:{}", path.display());
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => return Ok(None),
+        Err(_) => return Err(invalid()),
+    };
+    let pointer: StorePointer = serde_json::from_str(&raw).map_err(|_| invalid())?;
     let base = PathBuf::from(pointer.base_dir.trim());
-    if pointer.base_dir.trim().is_empty() || !base.is_absolute() { return None; }
-    Some(base.join("ciel_data"))
+    if pointer.version != 1 || !base.is_absolute() { return Err(invalid()); }
+    let root = base.join("ciel_data");
+    fs::read_dir(&root).map_err(|_| format!("store-unavailable:{}", root.display()))?;
+    Ok(Some(root))
 }
 
 /// -> (root, default_root, custom, locked)
@@ -747,14 +756,15 @@ fn resolve_store_root(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf, bool,
     if let Some(root) = store_env_root() {
         return Ok((root, default_root, false, true));
     }
-    if let Some(root) = read_store_pointer(app) {
+    if let Some(root) = read_store_pointer(&store_pointer_path(app)?)? {
         let custom = root != default_root;
         return Ok((root, default_root, custom, false));
     }
     // 旧版默认把数据放在 exe 旁；升级后默认根改到系统应用数据目录，首次读取时把旧数据复制过去。
     if let Some(portable) = portable_store_root() {
         if portable != default_root {
-            let _ = migrate_portable_store_if_needed(&portable, &default_root);
+            migrate_portable_store_if_needed(&portable, &default_root)
+                .map_err(|_| format!("store-migration:{}", portable.display()))?;
         }
     }
     Ok((default_root.clone(), default_root, false, false))
@@ -786,6 +796,8 @@ const STORE_KEEP_GENERATIONS: usize = 3;
 struct StoreManifest {
     version: u32,
     generation: String,
+    #[serde(default, rename = "appVersion")]
+    app_version: Option<String>,
 }
 
 fn read_store_files_from_dir(root: &Path) -> BTreeMap<String, String> {
@@ -919,7 +931,7 @@ fn prune_store_generations(root: &Path, current: &str) {
 
 /// 整份布局提交：先把 12 个文件完整写进新代目录并逐字节校验，再原子替换 manifest 指针；
 /// 中途失败只留下未发布的代（启动时不会读到它），旧的已提交代保持不动。
-fn commit_store_files(root: &Path, files: &BTreeMap<String, String>) -> Result<(), String> {
+fn commit_store_files(root: &Path, files: &BTreeMap<String, String>) -> Result<String, String> {
     validate_store_files(files)?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let generations = root.join(STORE_GENERATIONS_DIR);
@@ -943,14 +955,17 @@ fn commit_store_files(root: &Path, files: &BTreeMap<String, String>) -> Result<(
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
-    let manifest = StoreManifest { version: STORE_MANIFEST_VERSION, generation: id.clone() };
+    let manifest = StoreManifest {
+        version: STORE_MANIFEST_VERSION, generation: id.clone(),
+        app_version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+    };
     let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
     if let Err(error) = write_atomic_text(&root.join(STORE_MANIFEST_FILE), &text) {
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
     prune_store_generations(root, &id);
-    Ok(())
+    Ok(id)
 }
 
 fn write_store_pointer(app: &tauri::AppHandle, base_dir: Option<&str>) -> Result<(), String> {
@@ -1013,12 +1028,45 @@ fn has_store_data(root: &Path) -> bool {
         || !read_store_files(root).is_empty()
 }
 
+/// Sibling staging path for an atomic directory publication (same volume/parent as `target`).
+fn staging_sibling(target: &Path, tag: &str) -> PathBuf {
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let name = target.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "ciel_data".into());
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    parent.join(format!(".{name}-{tag}-{}-{nonce}", std::process::id()))
+}
+
+/// Copy into a fresh sibling directory, then rename it onto the (empty or absent) target.
+/// A failed copy leaves neither a half-filled target nor a misleading "target exists" on retry.
+fn publish_copied_dir(src: Option<&Path>, target: &Path, tag: &str) -> Result<(), String> {
+    let parent = target.parent().ok_or_else(|| "invalid-target".to_string())?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let stage = staging_sibling(target, tag);
+    let copied = match src {
+        Some(path) => copy_dir_contents(path, &stage),
+        None => fs::create_dir_all(&stage).map_err(|e| e.to_string()),
+    };
+    if let Err(error) = copied {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
+    }
+    if target.exists() && fs::remove_dir(target).is_err() {
+        let _ = fs::remove_dir_all(&stage);
+        return Err("target-exists".into());
+    }
+    if let Err(error) = fs::rename(&stage, target) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
 /// 旧版便携数据根 -> 新默认数据根的一次性复制。目标已有数据、源为空或源=目标时不做事。
 fn migrate_portable_store_if_needed(portable: &Path, target: &Path) -> Result<bool, String> {
     if portable == target || !has_store_data(portable) || has_store_data(target) {
         return Ok(false);
     }
-    copy_dir_contents(portable, target)?;
+    publish_copied_dir(Some(portable), target, "portable")?;
     Ok(true)
 }
 
@@ -1039,10 +1087,72 @@ fn ciel_store_location(app: tauri::AppHandle) -> Result<StoreLocation, String> {
     Ok(store_location_of(&root, &default_root, custom, locked))
 }
 
+// Check the format before generation recovery can mistake a newer layout for corruption.
+fn compatible_manifest(root: &Path) -> Result<Option<StoreManifest>, String> {
+    let path = root.join(STORE_MANIFEST_FILE);
+    let raw = match fs::read_to_string(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(format!("store-unavailable:{}", path.display())),
+    };
+    let unsupported = || format!("store-format:{}", path.display());
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else { return Ok(None) };
+    if value.get("version").is_some() && value["version"].as_u64() != Some(STORE_MANIFEST_VERSION.into()) {
+        return Err(unsupported());
+    }
+    let Ok(manifest) = serde_json::from_value::<StoreManifest>(value) else { return Ok(None) };
+    if !safe_generation_name(&manifest.generation) { return Ok(None); }
+    let meta = root.join(STORE_GENERATIONS_DIR).join(&manifest.generation).join("meta.json");
+    if let Ok(raw) = fs::read_to_string(meta) {
+        if let Ok(data) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if data.get("schemaVersion").is_some() && data["schemaVersion"].as_u64() != Some(1) {
+                return Err(unsupported());
+            }
+        }
+    }
+    Ok(Some(manifest))
+}
+
+// A verified flat layout can be restored without the generation pointer or any cache.
+fn backup_before_upgrade(root: &Path, files: &BTreeMap<String, String>, legacy: Option<&str>) -> Result<(), String> {
+    if files.is_empty() && legacy.is_none() { return Ok(()); }
+    let dir = root.join("upgrade-backups");
+    let target = dir.join(concat!("before-", env!("CARGO_PKG_VERSION")));
+    let failure = || format!("store-backup:{}", target.display());
+    fs::create_dir_all(&dir).map_err(|_| failure())?;
+    if dir.is_symlink() || target.is_symlink() { return Err(failure()); }
+    if target.exists() {
+        return if target.join(".complete").is_file() { Ok(()) } else { Err(failure()) };
+    }
+    let stage = dir.join(next_generation_id(&dir));
+    fs::create_dir(&stage).map_err(|_| failure())?;
+    let write = |name: &str, text: &str| -> Result<(), String> {
+        let path = stage.join(name);
+        write_atomic_text(&path, text).map_err(|_| failure())?;
+        if fs::read_to_string(path).map_err(|_| failure())? != text { return Err(failure()); }
+        Ok(())
+    };
+    let result = (|| {
+        for (name, text) in files {
+            if !is_store_file(name) { return Err(failure()); }
+            write(name, text)?;
+        }
+        if files.is_empty() {
+            if let Some(text) = legacy { write("ciel-data.json", text)?; }
+        }
+        write(".complete", env!("CARGO_PKG_VERSION"))?;
+        fs::rename(&stage, &target).map_err(|_| failure())
+    })();
+    if result.is_err() { let _ = fs::remove_dir_all(stage); }
+    result
+}
+
 /// 读规范化数据根里的固定布局文件；另回报旧版单文件 ciel-data.json（首次升级迁移用）。
 #[tauri::command]
 fn ciel_store_load(app: tauri::AppHandle) -> Result<StoreLoad, String> {
     let (root, _, _, _) = resolve_store_root(&app)?;
+    let manifest = compatible_manifest(&root)?;
+    let generation = manifest.as_ref().map(|m| m.generation.clone()).unwrap_or_default();
     let files = read_store_files(&root);
     if files.is_empty() && (root.join(STORE_MANIFEST_FILE).exists() || !generation_dirs_newest_first(&root).is_empty()) {
         return Err("No readable Ciel storage generation".into());
@@ -1054,13 +1164,22 @@ fn ciel_store_load(app: tauri::AppHandle) -> Result<StoreLoad, String> {
             break;
         }
     }
-    Ok(StoreLoad { files, legacy })
+    if manifest.and_then(|m| m.app_version).as_deref() != Some(env!("CARGO_PKG_VERSION")) {
+        backup_before_upgrade(&root, &files, legacy.as_deref())?;
+    }
+    Ok(StoreLoad { files, legacy, generation })
 }
 
 /// 事务式提交完整规范化布局：新代写全并校验 → 原子切换 manifest；写一半失败不会影响已提交数据。
+/// expected_generation 是加载时拿到的 token：磁盘 manifest 已被其它实例更新则拒绝覆盖（store-external-change）。
 #[tauri::command]
-fn ciel_store_save(app: tauri::AppHandle, files: BTreeMap<String, String>) -> Result<(), String> {
+fn ciel_store_save(app: tauri::AppHandle, files: BTreeMap<String, String>, expected_generation: Option<String>) -> Result<String, String> {
     let (root, _, _, _) = resolve_store_root(&app)?;
+    let manifest = compatible_manifest(&root)?;
+    let current = manifest.as_ref().map(|m| m.generation.clone()).unwrap_or_default();
+    if let Some(expected) = expected_generation {
+        if expected != current { return Err("store-external-change".into()); }
+    }
     commit_store_files(&root, &files)
 }
 
@@ -1072,11 +1191,7 @@ fn ciel_store_relocate(app: tauri::AppHandle, base_dir: Option<String>) -> Resul
     let target = target_root_for_relocate(base_dir.as_deref(), &default_root)?;
     ensure_relocatable_target(&current, &target)?;
     if current != target {
-        if current.exists() {
-            copy_dir_contents(&current, &target)?;
-        } else {
-            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-        }
+        publish_copied_dir(if current.exists() { Some(current.as_path()) } else { None }, &target, "relocate")?;
         let pointer_base = if target == default_root {
             None
         } else {
@@ -1503,7 +1618,33 @@ fn ciel_startup_ready(window: tauri::WebviewWindow<Wry>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn ciel_open_repository() -> Result<(), String> {
+fn ciel_open_chart_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    use std::io::Write;
+    // Only expose a text snapshot. Never dispatch a caller-provided path or .osu association.
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("chart-text");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("Ciel-{:x}.osu.txt", md5::compute(text.as_bytes())));
+    match fs::File::create_new(&path) {
+        Ok(mut file) => {
+            if let Err(err) = file.write_all(text.as_bytes()) {
+                drop(file);
+                let _ = fs::remove_file(&path);
+                return Err(err.to_string());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if path.is_symlink() || fs::read(&path).map_err(|e| e.to_string())? != text.as_bytes() {
+                return Err("Text snapshot changed".into());
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    std::process::Command::new("explorer.exe").arg(path).spawn().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn ciel_open_repository(releases: Option<bool>) -> Result<(), String> {
     let package: serde_json::Value = serde_json::from_str(include_str!("../../package.json"))
         .map_err(|err| err.to_string())?;
     let url = package["repository"]["url"]
@@ -1517,8 +1658,9 @@ fn ciel_open_repository() -> Result<(), String> {
     } else {
         "xdg-open"
     };
+    let suffix = if releases.unwrap_or(false) { "/releases" } else { "" };
     let mut child = std::process::Command::new(opener)
-        .arg(url.trim_end_matches(".git"))
+        .arg(format!("{}{suffix}", url.trim_end_matches(".git")))
         .spawn()
         .map_err(|err| err.to_string())?;
     std::thread::spawn(move || { let _ = child.wait(); });
@@ -1566,6 +1708,7 @@ fn main() {
         .register_uri_scheme_protocol(ASSET_SCHEME, handle_asset)
         .invoke_handler(tauri::generate_handler![
             ciel_open_repository,
+            ciel_open_chart_text,
             relay::ciel_relay,
             ciel_startup_ready,
             ciel_load_library,
@@ -1609,6 +1752,28 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ciel-{}-{}-{}", tag, std::process::id(), nanos));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    #[test]
+    fn store_pointer_distinguishes_first_launch_from_unavailable_data() {
+        let base = temp_dir("custom-location");
+        let path = base.join("storage-location.json");
+        assert_eq!(read_store_pointer(&path).unwrap(), None);
+        for invalid in ["{", r#"{"version":1,"baseDir":"relative"}"#] {
+            fs::write(&path, invalid).unwrap();
+            assert!(read_store_pointer(&path).unwrap_err().starts_with("store-pointer:"));
+        }
+        let mut pointer = StorePointer { version: 2, base_dir: base.display().to_string() };
+        fs::write(&path, serde_json::to_vec(&pointer).unwrap()).unwrap();
+        assert!(read_store_pointer(&path).unwrap_err().starts_with("store-pointer:"));
+        pointer.version = 1;
+        fs::write(&path, serde_json::to_vec(&pointer).unwrap()).unwrap();
+        let root = base.join("ciel_data");
+        assert!(read_store_pointer(&path).unwrap_err().starts_with("store-unavailable:"));
+        assert!(!root.exists());
+        fs::create_dir(&root).unwrap();
+        assert_eq!(read_store_pointer(&path).unwrap(), Some(root));
+        fs::remove_dir_all(base).unwrap();
     }
 
     #[test]
@@ -1828,6 +1993,44 @@ mod tests {
         assert!(commit_store_files(&root, &missing).is_err(), "incomplete layout must be rejected");
         assert_eq!(read_store_files(&root), files, "rejected saves must leave the committed generation intact");
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn upgrade_backup_preserves_first_snapshot_and_rejects_incomplete_destination() {
+        let root = temp_dir("upgrade");
+        let target = root.join("upgrade-backups").join(concat!("before-", env!("CARGO_PKG_VERSION")));
+        let mut files = BTreeMap::new();
+        backup_before_upgrade(&root, &files, None).unwrap();
+        assert!(!target.exists());
+        for key in STORE_FILES { files.insert(key.to_string(), "{}".into()); }
+        commit_store_files(&root, &files).unwrap();
+        let manifest = compatible_manifest(&root).unwrap().unwrap();
+        assert_eq!(manifest.app_version.as_deref(), Some(env!("CARGO_PKG_VERSION")));
+        backup_before_upgrade(&root, &files, None).unwrap();
+        assert_eq!(read_store_files(&target), files);
+        let original = files.clone();
+        files.insert("settings/app.json".into(), r#"{"changed":true}"#.into());
+        backup_before_upgrade(&root, &files, None).unwrap();
+        assert_eq!(read_store_files(&target), original);
+        fs::remove_file(target.join(".complete")).unwrap();
+        assert!(backup_before_upgrade(&root, &files, None).is_err());
+        assert_eq!(read_store_files(&root), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn future_store_formats_stop_before_generation_fallback() {
+        let root = temp_dir("future-format");
+        let path = root.join(STORE_MANIFEST_FILE);
+        fs::write(&path, r#"{"version":2}"#).unwrap();
+        assert!(compatible_manifest(&root).is_err());
+        fs::write(&path, r#"{"version":1,"generation":"g-123"}"#).unwrap();
+        assert!(compatible_manifest(&root).unwrap().unwrap().app_version.is_none());
+        let generation = root.join(STORE_GENERATIONS_DIR).join("g-123");
+        fs::create_dir_all(&generation).unwrap();
+        fs::write(generation.join("meta.json"), r#"{"schemaVersion":2}"#).unwrap();
+        assert!(compatible_manifest(&root).is_err());
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -119,7 +119,7 @@
   border-radius: 6px;
 }
 .ce-placement button:is(:hover, [aria-pressed="true"]) { color: #fff; }
-.ce-transport button:focus-visible { outline: 2px solid var(--ciel-accent, #7c93e8); outline-offset: 1px; }
+.ce-transport button:focus-visible { outline: none; }
 .ce-grid-label { display: grid; }
 .ce-grid-label > span { grid-area: 1 / 1; }
 @media (prefers-reduced-motion: no-preference) {
@@ -176,7 +176,7 @@
 }
 .ce-sv-panel .ce-sv-spacing { grid-template-columns: minmax(0, 1fr); }
 .ce-sv-panel .ce-sv-pair { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; }
-.ce-sv-panel [data-sv-curve]:focus-visible { box-shadow: inset 0 0 0 1px var(--ce-accent, #91a8ef); }
+.ce-sv-panel [data-sv-curve]:focus-visible { box-shadow: none; }
 
 /* 下拉菜单（文件 / 参考 / 书签等共用）：半透明玻璃浮层。 */
 :where(.ce-root) .ce-menu {

@@ -1,0 +1,24 @@
+.cs-debug { width: 100%; min-width: 0; }
+.cs-debug-log {
+  margin-top: 12px;
+  max-height: 17rem;
+  overflow: auto;
+  user-select: text;
+  font: 12px/1.65 Consolas, monospace;
+  color: var(--cs-text-2);
+}
+.cs-debug-log > div {
+  display: grid;
+  grid-template-columns: 14ch 8ch minmax(0, 1fr);
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid rgb(255 255 255 / 7%);
+  overflow-wrap: anywhere;
+}
+.cs-debug-log time { opacity: .75; }
+.cs-debug-log strong { color: var(--cs-accent); }
+.cs-debug-log strong:is([data-kind="error"], [data-kind="promise"]) { color: #ffa4ad; }
+.cs-debug-log strong:is([data-kind="warn"], [data-kind="marker"]) { color: #ffd487; }
+@media (max-width: 740px) {
+  .cs-debug-log span { grid-column: 1 / -1; }
+}

@@ -910,6 +910,48 @@ async function runSuites(mediaMod, libraryMod) {
           }
         }),
 
+        t("连续切歌忽略旧 ended，释放后清空监听与音源", async () => {
+          const { service, created } = makeRig();
+          const tracks = Array.from({ length: 100 }, (_, i) => makeTrack(String(i)));
+          service.setQueue(tracks);
+          service.setPlayMode("repeatAll");
+          for (const track of tracks) service.playFromQueue(track);
+          await flush();
+          assert.equal(created.length, 1);
+          const audio = created[0];
+          audio.ended = false;
+          audio.emit("ended");
+          assert.equal(service.getSnapshot().track, tracks[99]);
+          audio.ended = true;
+          audio.emit("ended");
+          assert.equal(service.getSnapshot().track, tracks[0]);
+          service.dispose();
+          await flush();
+          assert.equal(audio.src, "");
+          assert.equal(service.getSnapshot().track, null);
+          for (const group of audio.listeners.values()) assert.equal(group.size, 0);
+        }),
+
+        t("曲库列表循环只有一个音源时重播当前难度，顺序播放仍停止", async () => {
+          for (const mode of ["repeatAll", "sequential"]) {
+            for (const shared of [false, true]) {
+              const { service, created } = makeRig();
+              const a = makeTrack("a");
+              service.setQueue(shared ? [a, { ...a, id: "b" }] : [a], "a");
+              service.setPlayMode(mode);
+              service.playFromQueue(a);
+              await flush();
+              created[0].currentTime = 180;
+              created[0].emit("ended");
+              await flush();
+              const snap = service.getSnapshot();
+              assert.equal(snap.track, a);
+              assert.equal(snap.playing, mode === "repeatAll");
+              if (mode === "repeatAll") assert.equal(created[0].currentTime, 0);
+            }
+          }
+        }),
+
         t("播完停止只限 editor：library owner 仍按模式自动下一首", async () => {
           const rig = makeRig();
           const { service } = rig;

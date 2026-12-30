@@ -87,9 +87,17 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
     const folder = "merge-" + Date.now();
     const diffs: Diff[] = [];
     const field = (text: string, key: string) => (text.match(new RegExp("^" + key + "\\s*:\\s*(.*)$", "m"))?.[1] ?? "").trim();
+    const taken = new Set<string>();
+    const uniqueFile = (name: string): string => {
+      const base = (name || "chart").replace(/[\\/:*?"<>|]/g, "_");
+      let file = base + ".osu";
+      for (let n = 2; taken.has(file.toLowerCase()); n += 1) file = base + " (" + n + ").osu";
+      taken.add(file.toLowerCase());
+      return file;
+    };
     for (const e of pack.entries) {
-      const file = e.name + ".osu";
-      const tp = e.text.match(/^\\[TimingPoints\\]\\s*\\n([^\\n]+)/m);
+      const file = uniqueFile(e.name);
+      const tp = e.text.match(/^\[TimingPoints\]\s*\r?\n\s*([^\r\n]+)/im);
       const beat = tp ? Number(tp[1].split(",")[1]) : NaN;
       const bpm = beat > 0 ? Math.round((60000 / beat) * 100) / 100 : null;
       diffs.push({ file, name: e.name, keys: Math.round(Number(field(e.text, "CircleSize") || 4)), od: Number(field(e.text, "OverallDifficulty") || 0), hp: Number(field(e.text, "HPDrainRate") || 0), bpm, previewTimeMs: null, audio: e.audio?.dataUrl ?? null, bg: e.background?.dataUrl ?? null });
@@ -106,7 +114,6 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
   const handleConcatMarathon = async (entries: MarathonEntry[], gapMs: number, meta: MarathonMeta): Promise<void> => {
     try {
       const parts: SimpleChart[] = [];
-      const durations: number[] = [];
       const audioParts: AudioPart[] = [];
       let cover: string | null = null;
       for (const source of entries) {
@@ -114,24 +121,15 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
         let durationMs = 0;
         for (const n of chart.notes) durationMs = Math.max(durationMs, n.end ?? n.start);
         const url = source.audioUrl ? assetUrl(source.audioUrl) : null;
-        if (url) {
-          try {
-            durationMs = await new Promise<number>((resolve) => {
-              const probe = new Audio(); const timer = setTimeout(() => resolve(durationMs), 4000);
-              probe.preload = "metadata";
-              probe.onloadedmetadata = () => { clearTimeout(timer); resolve(Number.isFinite(probe.duration) && probe.duration > 0 ? probe.duration * 1000 : durationMs); };
-              probe.onerror = () => { clearTimeout(timer); resolve(durationMs); };
-              probe.src = url;
-            });
-          } catch { /* keep note-span duration */ }
-        }
         if (!cover && source.coverUrl) cover = source.coverUrl;
-        parts.push(chart); durations.push(durationMs); audioParts.push({ url, durationMs });
+        parts.push(chart); audioParts.push({ url, durationMs });
       }
       if (parts.length < 2) throw new Error(tr("error.marathonMinSets"));
-      const merged = concatCharts(parts, Number.isFinite(gapMs) ? gapMs : 1500, durations);
-      let mergedAudio: string | null = null;
-      try { mergedAudio = await concatAudio(audioParts, Number.isFinite(gapMs) ? gapMs : 1500); } catch { mergedAudio = null; }
+      const gap = Number.isFinite(gapMs) ? Math.max(0, gapMs) : 1500;
+      let mergedAudio: string | null;
+      try { mergedAudio = await concatAudio(audioParts, gap); }
+      catch { throw new Error(tr("error.marathonAudio")); }
+      const merged = concatCharts(parts, gap, audioParts.map(p => p.durationMs));
       const outName = meta.diffName.trim() || "Marathon";
       const outTitle = meta.title.trim() || merged.title;
       const outArtist = meta.artist.trim() || "Various Artists";

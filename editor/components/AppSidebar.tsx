@@ -233,7 +233,7 @@ function DifficultyHeader({
         onClick={onToggleOpen}
         aria-expanded={open}
         title={label}
-        className="flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 text-left transition-colors duration-[var(--ce-motion-quick)] hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+        className="flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md px-2.5 text-left transition-colors duration-[var(--ce-motion-quick)] hover:bg-white/[0.05] focus-visible:bg-white/[0.06] focus-visible:outline-none"
       >
         <span aria-hidden="true" className="shrink-0 text-slate-500">
           <ListIcon />
@@ -247,7 +247,7 @@ function DifficultyHeader({
         disabled={addDisabled}
         title={t("diffSidebar.addDifficulty")}
         aria-label={t("diffSidebar.addDifficulty")}
-        className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-400 transition-colors duration-[var(--ce-motion-quick)] hover:bg-white/[0.07] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/25 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
+        className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-400 transition-colors duration-[var(--ce-motion-quick)] hover:bg-white/[0.07] hover:text-slate-100 focus-visible:bg-white/[0.06] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-slate-400"
       >
         <svg viewBox="0 0 16 16" aria-hidden="true" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round">
           <path d="M8 3v10M3 8h10" />
@@ -259,7 +259,7 @@ function DifficultyHeader({
         aria-expanded={open}
         aria-label={open ? t("diffSidebar.collapse") : t("diffSidebar.expand")}
         title={open ? t("diffSidebar.collapse") : t("diffSidebar.expand")}
-        className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-400 transition-colors duration-[var(--ce-motion-quick)] hover:bg-white/[0.07] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/25"
+        className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-slate-400 transition-colors duration-[var(--ce-motion-quick)] hover:bg-white/[0.07] hover:text-slate-100 focus-visible:bg-white/[0.06] focus-visible:outline-none"
       >
         <svg
           viewBox="0 0 20 20"
@@ -311,7 +311,7 @@ function Row({
       className={[
         "relative flex h-8 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 text-left text-[12.5px]",
         "transition-colors duration-[var(--ce-motion-quick)]",
-        "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/25",
+        "focus-visible:bg-white/[0.06] focus-visible:outline-none",
         collapsed ? "justify-center px-0" : "",
         active || expanded
           ? "bg-white/[0.08] font-medium text-slate-100"

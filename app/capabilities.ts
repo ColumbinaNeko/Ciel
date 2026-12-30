@@ -8,6 +8,10 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { SetSource, SongSet } from "./contracts/model";
 import { translateApp, type AppMessageKey } from "./i18n";
+
+export function openChartText(text: string): Promise<void> {
+  return invoke("ciel_open_chart_text", { text });
+}
 import { getAppLanguage } from "../shared/language";
 import { readLocalChartText, writeLocalChartText } from "./projectRepository";
 

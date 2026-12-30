@@ -34,7 +34,7 @@ export function Toggle({ checked, onChange, disabled = false, size = "md", id, "
       disabled={disabled}
       data-size={size}
       onClick={() => onChange(!checked)}
-      className="ui-switch focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/30 focus-visible:ring-offset-2 focus-visible:ring-offset-ink-800"
+      className="ui-switch focus-visible:outline-none"
     >
       <span className="ui-switch-pill" />
     </button>

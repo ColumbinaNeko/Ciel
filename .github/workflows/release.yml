@@ -31,11 +31,13 @@ jobs:
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           if ($env:RELEASE_TAG -cne "v$version") { throw "Tag must be v$version" }
       - run: npm ci --replace-registry-host=always --no-audit --no-fund
-      - name: Build Windows x64 executable
-        run: npm run build:desktop
+      - name: Build Windows x64 installer
+        run: npm run build:installer
       - name: Publish test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          Copy-Item src-tauri/target/release/ciel.exe Ciel.exe
-          gh release create "$env:RELEASE_TAG" Ciel.exe --verify-tag --prerelease --title "Ciel $env:RELEASE_TAG" --notes "这是一个测试版本。"
+          $installers = @(Get-ChildItem -Path src-tauri/target/installer/release/bundle/nsis -Filter '*-setup.exe' -File)
+          if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer" }
+          Copy-Item -LiteralPath $installers[0].FullName -Destination Ciel-Setup.exe
+          gh release create "$env:RELEASE_TAG" Ciel-Setup.exe --verify-tag --prerelease --title "Ciel $env:RELEASE_TAG" --notes "这是一个测试版本。"

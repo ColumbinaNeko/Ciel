@@ -45,7 +45,7 @@ export const DEFAULT_EDITOR_KEYBINDS: EditorKeybinds = {
   snap8: "Digit8",
   mirrorSelection: "KeyM",
   reverseSelection: "KeyT",
-  shuffleSelection: "KeyS",
+  shuffleSelection: "KeyV",
   scaleHalf: "BracketLeft",
   scaleDouble: "BracketRight",
   whistleAdd: "KeyW",

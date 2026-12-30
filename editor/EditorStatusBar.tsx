@@ -120,7 +120,7 @@ export function EditorStatusBar({
               aria-expanded={detailsOpen}
               aria-controls="ce-editor-status-details"
               onClick={() => setDetailsOpen((open) => !open)}
-              className="flex h-5 shrink-0 items-center rounded px-1 text-2xs font-medium text-slate-400 transition hover:bg-white/[0.06] hover:text-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              className="flex h-5 shrink-0 items-center rounded px-1 text-2xs font-medium text-slate-400 transition hover:bg-white/[0.06] hover:text-slate-100 focus-visible:bg-white/[0.08] focus-visible:outline-none"
             >
               {t("status.details")}
             </button>

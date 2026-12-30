@@ -129,6 +129,9 @@
 :where(.ce-root) .focus-visible\:ring-offset-ink-800:focus-visible { --ce-ring-offset-color: rgb(var(--ce-ink-800)); }
 :where(.ce-root) .focus-visible\:ring-white\/25:focus-visible { --ce-ring-color: rgb(255 255 255 / 0.25); }
 :where(.ce-root) .focus-visible\:ring-white\/30:focus-visible { --ce-ring-color: rgb(255 255 255 / 0.3); }
+:where(.ce-root) .focus-visible\:bg-white\/10:focus-visible { background-color: rgb(255 255 255 / 0.1); }
+:where(.ce-root) .focus-visible\:bg-white\/\[0\.06\]:focus-visible { background-color: rgb(255 255 255 / 0.06); }
+:where(.ce-root) .focus-visible\:bg-white\/\[0\.08\]:focus-visible { background-color: rgb(255 255 255 / 0.08); }
 :where(.ce-root) .focus\:border-accent\/70:focus { border-color: rgb(var(--ce-accent-rgb) / 0.7); }
 :where(.ce-root) .focus\:border-white\/25:focus { border-color: rgb(255 255 255 / 0.25); }
 :where(.ce-root) .font-bold { font-weight: 700; }
@@ -508,4 +511,3 @@
 @media (prefers-reduced-motion: reduce) {
   :where(.ce-root) .motion-reduce\:transition-none { transition-property: none; transition-timing-function: var(--ce-ease-standard); transition-duration: var(--ce-motion-quick); }
 }
-

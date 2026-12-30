@@ -423,6 +423,13 @@ export function ManiaEditor(props: ManiaEditorProps) {
   }, [props.seekSignal, invalidate]);
 
   const { getCurrentTime, timeScale, isPlaying } = props;
+  const suppressTailHover = !!(isPlaying && props.storyboard);
+  useEffect(() => {
+    if (suppressTailHover) {
+      hoverEndIdRef.current = null;
+      setEndHover(false);
+    }
+  }, [suppressTailHover]);
   useEffect(() => {
     const now = performance.now();
     const target =
@@ -2216,6 +2223,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
   useEffect(() => {
     if (reduceMotion()) return;
     const onMove = (event: PointerEvent) => {
+      if (latestRef.current.storyboard && latestRef.current.isPlaying) return;
       const w = window.innerWidth;
       const h = window.innerHeight;
       if (w < 1 || h < 1) return;
@@ -2934,6 +2942,9 @@ export function ManiaEditor(props: ManiaEditorProps) {
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    // Playback already repaints every frame. Skip passive LN hit tests only.
+    if (suppressTailHover && event.pointerType === "mouse" && !event.buttons &&
+        !boxDragRef.current && !grabDragRef.current && !holdDragRef.current) return;
     invalidate();
     if (event.pointerType === "mouse") {
       handleMove(event);
@@ -3082,16 +3093,12 @@ export function ManiaEditor(props: ManiaEditorProps) {
       return;
     }
 
+    if (!event.deltaY) return;
     const { timingPoints, view } = latestRef.current;
     const at = queuedSeekRef.current?.time ?? latestRef.current.getCurrentTime();
     const direction: 1 | -1 = event.deltaY < 0 ? -1 : 1;
     const snapDivisor = effectiveSnapDivisor(view);
-    const first = stepToSnap(at, timingPoints, snapDivisor, direction);
-    // 播放时，读到时间和 seek 真正落地之间播放头还在走，单步会被追上，手感像卡住。
-    // 所以再多走一个吸附步作为补偿——前进后退都补，播放时两个方向都顺。
-    const target = latestRef.current.isPlaying
-      ? stepToSnap(first, timingPoints, snapDivisor, direction)
-      : first;
+    const target = stepToSnap(at, timingPoints, snapDivisor, direction);
     requestSeek(target, "smooth");
   };
 

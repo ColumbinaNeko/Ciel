@@ -83,7 +83,8 @@ export function parseOsuFile(fileName: string, rawText: string, lastModified?: n
       if (firstBeatLength !== null) continue;
       const cols = line.split(",");
       const beat = Number(cols[1]);
-      const uninherited = cols.length < 7 || cols[6].trim() !== "0";
+      const typeToken = cols.length > 6 ? cols[6].trim() : "";
+      const uninherited = typeToken ? typeToken.charAt(0) === "1" : true;
       if (Number.isFinite(beat) && beat > 0 && uninherited) firstBeatLength = beat;
     }
   }

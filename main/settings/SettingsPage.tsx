@@ -1,5 +1,5 @@
 import { composing } from "../../shared/keyboardScope";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { CIEL_TABS, altWheelPatch, type CielSettings, type CielTab } from "./schema";
 import { loadCielSettings, updateCielSettings, useCielSettings } from "./store";
@@ -15,7 +15,11 @@ import "./settings.css";
 
 export type SettingsPageProps = { onBack: () => void; backLabel?: string; /** 嵌在编辑器工作区里：不画自己的环境背景，直接用编辑器当前的封面/壁纸。 */ embedded?: boolean };
 
-function TabIcon({ tab }: { tab: CielTab }) {
+type PageTab = CielTab | "debug";
+const tabs: readonly PageTab[] = import.meta.env.DEV ? [...CIEL_TABS, "debug"] : CIEL_TABS;
+const DebugSection = import.meta.env.DEV ? lazy(() => import("./DebugSection")) : null;
+
+function TabIcon({ tab }: { tab: PageTab }) {
   const common = {
     viewBox: "0 0 16 16",
     className: "cs-tab-icon",
@@ -26,6 +30,9 @@ function TabIcon({ tab }: { tab: CielTab }) {
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
   };
+  if (tab === "debug") {
+    return <svg {...common}><rect x="1" y="2" width="14" height="12" rx="2" /><path d="m4 6 2 2-2 2m4 0h4" /></svg>;
+  }
   if (tab === "general") {
     return (
       <svg {...common}>
@@ -68,7 +75,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
   const settings = useCielSettings();
   const lang = useAppLanguage();
   const ts = (key: SettingsTextKey, params?: SettingsTextParams) => translateSettings(lang, key, params);
-  const [tab, setTab] = useState<CielTab>("general");
+  const [tab, setTab] = useState<PageTab>("general");
   const [query, setQuery] = useState("");
   const rootRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -139,7 +146,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
     node.style.setProperty("--cs-py", "0");
   };
 
-  const pickTab = (next: CielTab) => {
+  const pickTab = (next: PageTab) => {
     setTab(next);
     setQuery("");
     contentRef.current?.scrollTo({ top: 0 });
@@ -147,7 +154,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
   };
 
   const groups = useMemo(() => {
-    const visible = searching ? CIEL_TABS : [tab];
+    const visible = searching ? tabs : [tab];
     return visible.map((id) => ({ id, text: settingsTabText(lang, id) }));
   }, [searching, tab, lang]);
 
@@ -215,7 +222,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
 
           <div className="cs-body">
             <nav className="cs-nav" role="tablist" aria-label={ts("page.navAria")} aria-orientation="vertical">
-              {CIEL_TABS.map((id) => {
+              {tabs.map((id) => {
                 const active = !searching && id === tab;
                 return (
                   <button
@@ -266,6 +273,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
                       </>
                     )}
                     {id === "audio" && <AudioSection settings={settings} update={update} />}
+                    {id === "debug" && DebugSection && <Suspense fallback={null}><DebugSection /></Suspense>}
                   </div>
                 ))}
 

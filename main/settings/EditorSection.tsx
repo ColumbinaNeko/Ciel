@@ -130,6 +130,45 @@ export default function EditorSection({ settings, update }: SectionProps) {
         </SettingRow>
 
         <SettingRow
+          label={ts("editor.playfieldScale.label")}
+          hint={ts("editor.playfieldScale.hint")}
+          keywords={["playfield scale", "zoom"]}
+          htmlFor="cs-playfield-scale"
+        >
+          <RangeSlider
+            id="cs-playfield-scale"
+            label={ts("editor.playfieldScale.slider")}
+            min={0.5}
+            max={2.5}
+            step={0.05}
+            value={settings.playfieldScale}
+            format={(value) => Math.round(value * 100) + "%"}
+            onChange={(playfieldScale) => update({ playfieldScale })}
+          />
+        </SettingRow>
+
+        <SettingRow
+          label={ts("editor.noteHeight.label")}
+          hint={ts("editor.noteHeight.hint")}
+          keywords={["note height"]}
+          htmlFor="cs-note-height"
+        >
+          <RangeSlider
+            id="cs-note-height"
+            label={ts("editor.noteHeight.label")}
+            min={0.75}
+            max={2}
+            step={0.05}
+            value={settings.noteHeightScale}
+            format={(value) => Math.round(value * 100) + "%"}
+            onChange={(noteHeightScale) => update({ noteHeightScale })}
+          />
+        </SettingRow>
+
+      </SettingsSection>
+
+      <SettingsSection title={ts("editor.section.playfield")}>
+        <SettingRow
           label={ts("editor.dimBackground.label")}
           hint={ts("editor.dimBackground.hint")}
           keywords={["dim background"]}
@@ -166,42 +205,6 @@ export default function EditorSection({ settings, update }: SectionProps) {
         </SettingRow>
 
         <SettingRow
-          label={ts("editor.playfieldScale.label")}
-          hint={ts("editor.playfieldScale.hint")}
-          keywords={["playfield scale", "zoom"]}
-          htmlFor="cs-playfield-scale"
-        >
-          <RangeSlider
-            id="cs-playfield-scale"
-            label={ts("editor.playfieldScale.slider")}
-            min={0.5}
-            max={2.5}
-            step={0.05}
-            value={settings.playfieldScale}
-            format={(value) => Math.round(value * 100) + "%"}
-            onChange={(playfieldScale) => update({ playfieldScale })}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={ts("editor.noteHeight.label")}
-          hint={ts("editor.noteHeight.hint")}
-          keywords={["note height"]}
-          htmlFor="cs-note-height"
-        >
-          <RangeSlider
-            id="cs-note-height"
-            label={ts("editor.noteHeight.label")}
-            min={0.75}
-            max={2}
-            step={0.05}
-            value={settings.noteHeightScale}
-            format={(value) => Math.round(value * 100) + "%"}
-            onChange={(noteHeightScale) => update({ noteHeightScale })}
-          />
-        </SettingRow>
-
-        <SettingRow
           label={ts("editor.waveformOnLanes.label")}
           hint={ts("editor.waveformOnLanes.hint")}
           keywords={["waveform overlay"]}
@@ -234,17 +237,6 @@ export default function EditorSection({ settings, update }: SectionProps) {
           />
         </SettingRow>
 
-        <SettingRow
-          label={ts("editor.timingLines.label")}
-          hint={ts("editor.timingLines.hint")}
-          keywords={["timing lines", "bookmarks"]}
-        >
-          <Toggle
-            label={ts("editor.timingLines.label")}
-            checked={settings.showTimingLines}
-            onChange={(showTimingLines) => update({ showTimingLines })}
-          />
-        </SettingRow>
       </SettingsSection>
 
       <SettingsSection title={ts("editor.section.scroll")}>
@@ -291,6 +283,17 @@ export default function EditorSection({ settings, update }: SectionProps) {
       </SettingsSection>
 
       <SettingsSection title={ts("editor.section.timing")}>
+        <SettingRow
+          label={ts("editor.timingLines.label")}
+          hint={ts("editor.timingLines.hint")}
+          keywords={["timing lines", "bookmarks"]}
+        >
+          <Toggle
+            label={ts("editor.timingLines.label")}
+            checked={settings.showTimingLines}
+            onChange={(showTimingLines) => update({ showTimingLines })}
+          />
+        </SettingRow>
         <SettingRow
           label={ts("editor.moveNotesWithTiming.label")}
           hint={ts("editor.moveNotesWithTiming.hint")}

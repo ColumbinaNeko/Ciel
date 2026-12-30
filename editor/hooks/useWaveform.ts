@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { decodeWaveform } from "../../media/waveform";
+import { decodeWaveform, releaseWaveform } from "../../media/waveform";
 
 /** Timeline waveform: peaks are normalized RMS in 0..1, one bucket per bucketMs. */
 export type Waveform = { peaks: Float32Array; bucketMs: number; buffer?: AudioBuffer };
@@ -15,7 +15,7 @@ export function useWaveform(url: string | null | undefined, options?: { buckets?
       if (!alive || !result) return;
       setWaveform({ peaks: result.peaks, bucketMs: result.bucketMs, buffer: result.buffer });
     });
-    return () => { alive = false; };
+    return () => { alive = false; releaseWaveform(); };
   }, [url, buckets]);
   return waveform;
 }

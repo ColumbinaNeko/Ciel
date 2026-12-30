@@ -59,7 +59,7 @@ export function DifficultyRail({ items, activeId, onSelect }: {
                 aria-selected={on}
                 title={fullName}
                 onClick={() => onSelect(id)}
-                className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
+                className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left focus-visible:bg-white/[0.06] focus-visible:outline-none"
               >
                 <span
                   className="w-8 shrink-0 text-[11px] font-bold tabular-nums"

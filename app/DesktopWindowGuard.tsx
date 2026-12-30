@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isDesktop } from "./capabilities";
 import { isEditorDirty } from "../editor/lib/dirtyGuard";
+import { flushStorage } from "./storage";
 
 export function DesktopWindowGuard() {
   const desktop = isDesktop();
@@ -18,9 +19,22 @@ export function DesktopWindowGuard() {
     void win.onResized(sync).then((un) => { unlisten = un; }).catch(() => {});
     let unclose: (() => void) | undefined;
     void win.onCloseRequested((event) => {
-      if (!isEditorDirty()) return;
+      // Always hold the close until pending desktop storage writes have been flushed.
       event.preventDefault();
-      window.dispatchEvent(new CustomEvent("ciel:editor-exit-request", { detail: { closeWindow: true } }));
+      if (isEditorDirty()) {
+        window.dispatchEvent(new CustomEvent("ciel:editor-exit-request", { detail: { closeWindow: true } }));
+        return;
+      }
+      void (async () => {
+        const flushed = await flushStorage().catch(() => false);
+        if (!flushed) {
+          const message = navigator.language.startsWith("zh")
+            ? "存储还没有写入成功。仍要关闭吗？最近的更改可能会丢失。"
+            : "Storage could not be saved yet. Close anyway? Recent changes may be lost.";
+          if (!window.confirm(message)) return;
+        }
+        await win.destroy().catch(() => {});
+      })();
     }).then((un) => { unclose = un; }).catch(() => {});
     return () => { disposed = true; unlisten?.(); unclose?.(); };
   }, [desktop]);

@@ -26,6 +26,7 @@ import { isDesktop, loadChartFor, loadLibraryChart, loadLibraryInfo, pickLibrary
 import { hashLibraryRoot, migrateLegacyKeys, resolveWriteBackTarget, setKey, tagLibrarySets, tagLocalSets } from "./setIdentity";
 import { isTargetOsuFile, makeRateFileName } from "../shared/chartFile";
 import { clearSavedLibraryRoot, loadSavedLibraryRoot, saveLibraryRoot } from "./libraryRoot";
+import { flushStorage } from "./storage";
 import { loadRecentPlayed, loadRecentEdits, rememberPlayed, rememberEdit, saveRecentPlayed, saveRecentEdits, type RecentPlayedEntry, type RecentEdits } from "./recentActivity";
 import { destroyDesktopWindow } from "./desktopWindow";
 import { installSettingsMediaSync } from "./settingsMedia";
@@ -154,6 +155,10 @@ export default function App() {
   const pendingSetsRef = useRef<SongSet[]>([]);
   const pendingProgressRef = useRef<{ scanned: number; total: number } | null>(null);
   const flushTimerRef = useRef<number | null>(null);
+  /** 最近一次“更换目录”前的 override；新目录首扫失败时据此回滚，不持久化坏路径。 */
+  const rootRollbackRef = useRef<{ override: string | null } | null>(null);
+  /** 产生 pendingSetsRef 批次的扫描 token；扫描被中止/替换后，过期批次在 flush 时被丢弃。 */
+  const pendingScanTokenRef = useRef(0);
   const [selected, setSelected] = useState<{ folder: string; diff?: Diff; key?: string } | null>(null);
   const [scene, setScene] = useState<"library" | "editor">(() => new URLSearchParams(window.location.search).has("editor") ? "editor" : "library");
   const [mappingOpen, setMappingOpen] = useState(false);
@@ -231,8 +236,10 @@ export default function App() {
     if (flushTimerRef.current !== null) { window.clearTimeout(flushTimerRef.current); flushTimerRef.current = null; }
     const batch = pendingSetsRef.current;
     const progress = pendingProgressRef.current;
+    const batchToken = pendingScanTokenRef.current;
     pendingSetsRef.current = [];
     pendingProgressRef.current = null;
+    if (batchToken !== scanTokenRef.current) return;
     if (progress) setScanProgress(progress);
     if (batch.length) setRemoteSets((prev) => [...prev, ...batch]);
   };
@@ -257,6 +264,7 @@ export default function App() {
       libraryIdRef.current = libraryId;
       const list = await scanLibrary(libraryRootOverride ?? undefined, (batch, progress) => {
         if (token !== scanTokenRef.current) return;
+        pendingScanTokenRef.current = token;
         if (batch.length) pendingSetsRef.current.push(...tagLibrarySets(batch, libraryId));
         pendingProgressRef.current = progress;
         scheduleScanFlush();
@@ -265,6 +273,12 @@ export default function App() {
       if (list === null) { clearScanBuffer(); setScan("idle"); return null; }
       flushScanBuffer();
       setScan("ok");
+      if (mode === "initial" && libraryRootOverride) {
+        rootRollbackRef.current = null;
+        if (!saveLibraryRoot(libraryRootOverride)) {
+          setNotice({ kind: "error", text: tr("notice.libraryRootSaveFailed") });
+        }
+      }
       return tagLibrarySets(list, libraryId);
     } catch (e) {
       if (token !== scanTokenRef.current) return null;
@@ -284,6 +298,23 @@ export default function App() {
         setRemoteSets(previous);
         setNotice({ kind: "error", text: tr("notice.rescanFailed", { msg }) });
       } else {
+        // First scan / new folder failed: keep the last known list visible instead of an empty library.
+        setRemoteSets(previous);
+        const rollback = rootRollbackRef.current;
+        rootRollbackRef.current = null;
+        if (libraryRootOverride && rollback) {
+          // The chosen folder failed to scan: undo the root switch so the bad path is not persisted.
+          if (rollback.override) {
+            saveLibraryRoot(rollback.override);
+            setLibraryRootOverride(rollback.override);
+            setLibraryRoot(rollback.override);
+          } else {
+            clearSavedLibraryRoot();
+            setLibraryRootOverride(null);
+            setLibraryRoot("");
+          }
+          setScan("idle");
+        }
         setNotice({ kind: "error", text: tr("notice.libraryLoadFailed", { msg }) });
       }
       return null;
@@ -299,10 +330,9 @@ export default function App() {
     try {
       const dir = await pickLibraryFolder();
       if (!dir) return;
-      const remembered = saveLibraryRoot(dir);
+      rootRollbackRef.current = { override: libraryRootOverride };
       setLibraryRoot(dir);
       setLibraryRootOverride(dir);
-      if (!remembered) setNotice({ kind: "error", text: tr("notice.libraryRootSaveFailed") });
     } catch (e) {
       setNotice({ kind: "error", text: tr("notice.dirPickerFailed", { msg: e instanceof Error ? e.message : String(e) }) });
     }
@@ -334,16 +364,28 @@ export default function App() {
   const refreshLibraryAfterSourceSave = async (): Promise<void> => {
     const token = ++scanTokenRef.current;
     scanAbortRef.current?.abort();
+    clearScanBuffer();
+    pendingScanTokenRef.current = token;
     const controller = new AbortController();
     scanAbortRef.current = controller;
+    setScan("loading"); setScanError("");
     try {
       const list = await scanLibrary(libraryRootOverride ?? undefined, () => {}, controller.signal, { refresh: true });
-      if (token !== scanTokenRef.current || !list) return;
+      if (token !== scanTokenRef.current) return;
+      clearScanBuffer();
+      if (!list) { setScan("idle"); return; }
       const libraryId = libraryIdRef.current;
       const tagged = tagLibrarySets(list, libraryId);
       remoteSetsRef.current = tagged;
       setRemoteSets(tagged);
-    } catch { /* 原文件已写入成功；后台刷新失败不阻止编辑器退出，下次手动重扫会更新。 */ }
+      setScan("ok");
+    } catch (e) {
+      // 原文件已写入成功；后台刷新失败不阻止编辑器退出，下次手动重扫会更新。
+      if (token !== scanTokenRef.current) return;
+      clearScanBuffer();
+      setScan("error");
+      setScanError(e instanceof Error ? e.message : String(e));
+    }
   };
 
   /** 顶部「重新扫描」：重新读取本地曲库接口，保留已导入的本地谱面。 */
@@ -725,6 +767,13 @@ export default function App() {
 
   const quitApp = () => {
     void (async () => {
+      const flushed = await flushStorage().catch(() => false);
+      if (!flushed) {
+        const message = navigator.language.startsWith("zh")
+          ? "存储还没有写入成功。仍要关闭吗？最近的更改可能会丢失。"
+          : "Storage could not be saved yet. Close anyway? Recent changes may be lost.";
+        if (!window.confirm(message)) return;
+      }
       if (isDesktop()) {
         const ok = await destroyDesktopWindow();
         if (ok) return;

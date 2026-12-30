@@ -46,10 +46,10 @@ export function useStoryboard(folder: string, id: string, source: string | null)
   );
   const scene = useMemo(
     () =>
-      script?.objects.length && resource
+      enabled && script?.objects.length && resource
         ? new Storyboard(script.objects, resource.url, () => setMissing(true))
         : null,
-    [script, resource],
+    [enabled, script, resource],
   );
   useEffect(() => {
     setMissing(false);

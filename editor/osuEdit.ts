@@ -250,7 +250,8 @@ export function removeVideoEvents(source: string): string {
 /** 移除 [Events] 中所有背景图片事件（设计页点“移除”时使用；区别于“还原”回上一次保存/原谱资源）。 */
 export function removeBackgroundEvents(source: string): string {
   const eol = source.includes("\r\n") ? "\r\n" : "\n";
-  return source.split(/\r?\n/).filter((line) => !/^\s*0,0,"[^"]*"/.test(line)).join(eol);
+  return source.split(/\r?\n/).filter((line) =>
+    !/^\s*0\s*,\s*0\s*,\s*"[^"]*"/.test(line) && !/^\s*0\s*,\s*Background\s*,\s*0\s*,/i.test(line)).join(eol);
 }
 
 /** 把 [TimingPoints] 按倍率重算成新难度的时间轴（红线改 BPM，绿线 SV 保持不变）。 */
@@ -431,14 +432,26 @@ export function writeAssetName(source: string, section: "General" | "Events", na
   if (!range) {
     const at = lines.findIndex(l => audio ? /^\s*\[/.test(l) : /^\s*\[(TimingPoints|HitObjects)\]/i.test(l));
     lines.splice(at < 0 ? lines.length : at, 0, "[" + section + "]", entry, "");
-  } else {
+  } else if (audio) {
     for (let i = range.bodyStart; i < range.bodyEnd; i++) {
-      if (audio ? /^\s*AudioFilename\s*:/i.test(lines[i]) : /^\s*0\s*,\s*0\s*,\s*"[^"]*"/.test(lines[i])) {
-        lines[i] = audio ? entry : lines[i].replace(/"[^"]*"/, () => '"' + safe + '"');
+      if (/^\s*AudioFilename\s*:/i.test(lines[i])) {
+        lines[i] = entry;
         return lines.join(eol);
       }
     }
     lines.splice(range.bodyStart, 0, entry);
+  } else {
+    // Background events have two spellings; keep one old-style line so remove/replace stays unambiguous.
+    let first = -1;
+    for (let i = range.bodyStart; i < range.bodyEnd; i++) {
+      const isOld = /^\s*0\s*,\s*0\s*,\s*"[^"]*"/.test(lines[i]);
+      const isModern = /^\s*0\s*,\s*Background\s*,\s*0\s*,/i.test(lines[i]);
+      if (!isOld && !isModern) continue;
+      if (first < 0) first = i;
+      else { lines.splice(i, 1); i -= 1; range.bodyEnd -= 1; }
+    }
+    if (first >= 0) lines[first] = entry;
+    else lines.splice(range.bodyStart, 0, entry);
   }
   return lines.join(eol);
 }

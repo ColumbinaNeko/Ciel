@@ -192,63 +192,6 @@ export default function GeneralSection({ settings, update }: SectionProps) {
         </SettingRow>
 
         <SettingRow
-          label={ts("general.altWheel.label")}
-          hint={wheelHint}
-          keywords={["wheel", "zoom"]}
-          htmlFor="cs-alt-wheel"
-        >
-          <Select
-            id="cs-alt-wheel"
-            label={ts("general.altWheel.label")}
-            value={settings.altWheelAction}
-            options={ALT_WHEEL_ACTIONS.map((value) => ({ value, label: altWheelLabel(lang, value) }))}
-            onChange={(altWheelAction) => update({ altWheelAction })}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={ts("general.shortcutNotices.label")}
-          hint={ts("general.shortcutNotices.hint")}
-          keywords={["shortcut notice"]}
-        >
-          <Toggle
-            label={ts("general.shortcutNotices.label")}
-            checked={settings.shortcutNoticesEnabled}
-            onChange={(shortcutNoticesEnabled) => update({ shortcutNoticesEnabled })}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={ts("general.preferOriginalMetadata.label")}
-          hint={ts("general.preferOriginalMetadata.hint")}
-          keywords={["metadata", "original title"]}
-        >
-          <Toggle
-            label={ts("general.preferOriginalMetadata.label")}
-            checked={settings.preferOriginalMetadata}
-            onChange={(preferOriginalMetadata) => update({ preferOriginalMetadata })}
-          />
-        </SettingRow>
-
-        <SettingRow
-          label={ts("general.holdConfirm.label")}
-          hint={ts("general.holdConfirm.hint")}
-          keywords={["hold", "confirm"]}
-          htmlFor="cs-hold-confirm"
-        >
-          <RangeSlider
-            id="cs-hold-confirm"
-            label={ts("general.holdConfirm.label")}
-            min={HOLD_CONFIRM_MIN}
-            max={HOLD_CONFIRM_MAX}
-            step={HOLD_CONFIRM_STEP}
-            value={settings.holdConfirmMs}
-            format={(value) => Math.round(value) + " ms"}
-            onChange={(value) => update({ holdConfirmMs: Math.round(value) })}
-          />
-        </SettingRow>
-
-        <SettingRow
           label={ts("general.parallax.label")}
           hint={ts("general.parallax.hint")}
           keywords={["parallax"]}
@@ -268,6 +211,18 @@ export default function GeneralSection({ settings, update }: SectionProps) {
       </SettingsSection>
 
       <SettingsSection title={ts("general.section.library")}>
+        <SettingRow
+          label={ts("general.preferOriginalMetadata.label")}
+          hint={ts("general.preferOriginalMetadata.hint")}
+          keywords={["metadata", "original title"]}
+        >
+          <Toggle
+            label={ts("general.preferOriginalMetadata.label")}
+            checked={settings.preferOriginalMetadata}
+            onChange={(preferOriginalMetadata) => update({ preferOriginalMetadata })}
+          />
+        </SettingRow>
+
         <SettingRow
           label={ts("general.autoRandom.label")}
           hint={ts("general.autoRandom.hint")}
@@ -364,6 +319,51 @@ export default function GeneralSection({ settings, update }: SectionProps) {
       </SettingsSection>
 
       <SettingsSection title={ts("general.section.behavior")}>
+        <SettingRow
+          label={ts("general.altWheel.label")}
+          hint={wheelHint}
+          keywords={["wheel", "zoom"]}
+          htmlFor="cs-alt-wheel"
+        >
+          <Select
+            id="cs-alt-wheel"
+            label={ts("general.altWheel.label")}
+            value={settings.altWheelAction}
+            options={ALT_WHEEL_ACTIONS.map((value) => ({ value, label: altWheelLabel(lang, value) }))}
+            onChange={(altWheelAction) => update({ altWheelAction })}
+          />
+        </SettingRow>
+
+        <SettingRow
+          label={ts("general.shortcutNotices.label")}
+          hint={ts("general.shortcutNotices.hint")}
+          keywords={["shortcut notice"]}
+        >
+          <Toggle
+            label={ts("general.shortcutNotices.label")}
+            checked={settings.shortcutNoticesEnabled}
+            onChange={(shortcutNoticesEnabled) => update({ shortcutNoticesEnabled })}
+          />
+        </SettingRow>
+
+        <SettingRow
+          label={ts("general.holdConfirm.label")}
+          hint={ts("general.holdConfirm.hint")}
+          keywords={["hold", "confirm"]}
+          htmlFor="cs-hold-confirm"
+        >
+          <RangeSlider
+            id="cs-hold-confirm"
+            label={ts("general.holdConfirm.label")}
+            min={HOLD_CONFIRM_MIN}
+            max={HOLD_CONFIRM_MAX}
+            step={HOLD_CONFIRM_STEP}
+            value={settings.holdConfirmMs}
+            format={(value) => Math.round(value) + " ms"}
+            onChange={(value) => update({ holdConfirmMs: Math.round(value) })}
+          />
+        </SettingRow>
+
         <SettingRow
           label={ts("general.performanceMode.label")}
           hint={ts("general.performanceMode.hint")}
@@ -472,6 +472,9 @@ export default function GeneralSection({ settings, update }: SectionProps) {
             onChange={(offerMapCardAfterExport) => update({ offerMapCardAfterExport })}
           />
         </SettingRow>
+      </SettingsSection>
+
+      <SettingsSection title={ts("general.section.storage")}>
         <SettingRow
           label={ts("general.backup.label")}
           hint={backupMessage ?? ts("general.backup.hint")}
@@ -483,9 +486,6 @@ export default function GeneralSection({ settings, update }: SectionProps) {
             <input ref={backupInputRef} type="file" accept=".zip" hidden onChange={(event) => { void handleBackupImport(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
           </div>
         </SettingRow>
-      </SettingsSection>
-
-      <SettingsSection title={ts("general.section.storage")}>
         <SettingRow
           stacked
           label={ts("general.storage.label")}

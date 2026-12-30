@@ -15,6 +15,8 @@ export type MediaAudioElement = {
   playbackRate?: number;
   preservesPitch?: boolean;
   readonly paused: boolean;
+  readonly ended?: boolean;
+  readonly seeking?: boolean;
   readonly error?: { readonly code?: number; readonly message?: string } | null;
   play(): Promise<void> | void;
   pause(): void;
@@ -87,6 +89,8 @@ export class MediaService {
   private fadeLevelValue = 1;
   /** 新音源的起播位置（毫秒）；元数据就绪前先记下，loadedmetadata 时再落到元素上。 */
   private pendingSeekMs: number | null = null;
+  /** 显式 seek 生效等待 decoder 完成的截止时刻（performance.now 时间轴）；0 表示没有待完成的 seek。 */
+  private seekInFlightUntil = 0;
   private snapshot: MediaSnapshot;
   /** 播放队列（不进 MediaSnapshot，由 subscribeQueue 单独通知）；key 固定为 track.id。 */
   private queue: PlayQueue<MediaTrack> = createPlayQueue<MediaTrack>();
@@ -115,6 +119,22 @@ export class MediaService {
 
   getSnapshot(): MediaSnapshot {
     return this.snapshot;
+  }
+
+  /**
+   * 同一音源内切换来源（例如编辑器里同音频的兄弟/Rate 难度）：只更新 track 元数据（id/名称/rate），
+   * 不重载音源、不打断播放与进度；调用方负责用 setTimeScale 同步 Rate 倍率。
+   */
+  adoptTrack(track: MediaTrack): void {
+    const current = this.snapshot.track;
+    if (!current) return;
+    if (current.id === track.id) {
+      this.commit({ ...this.snapshot, track });
+      return;
+    }
+    if ((current.audioUrl ?? "").trim() !== (track.audioUrl ?? "").trim()) return;
+    this.syncQueueToTrack(track.id);
+    this.commit({ ...this.snapshot, track });
   }
 
   /**
@@ -231,13 +251,18 @@ export class MediaService {
     const audio = this.audio;
     if (!audio || this.snapshot.track === null || !Number.isFinite(ms)) return;
     const target = Math.round(clampMs(ms, toDurationMs(audio)));
-    this.pendingSeekMs = null; // 显式定位优先于尚未应用的预览起点
+    const fromMs = toPositionMs(audio);
     try {
       audio.currentTime = target / 1000;
     } catch {
       return;
     }
+    this.pendingSeekMs = null; // 显式定位成功后优先于尚未应用的预览起点
+    this.seekInFlightUntil = Math.abs(target - fromMs) > 1 ? performance.now() + 1500 : 0;
     this.commit({ ...this.snapshot, positionMs: target });
+    if (import.meta.env?.DEV && typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("ciel:dev-seek", { detail: target }));
+    }
   }
 
   /** 播放倍率（0.25..4），仅改变试听速度，不改谱面数据。 */
@@ -445,11 +470,18 @@ export class MediaService {
   /** 当前实时播放位置（毫秒）：播放中直接读音频元素的 currentTime，变速时不会被外推与事件回包来回拉扯。 */
   getLivePositionMs(): number {
     const audio = this.audio;
+    if (audio?.seeking) return this.snapshot.positionMs;
     if (audio && !audio.paused) {
       const ms = toPositionMs(audio);
       if (Number.isFinite(ms)) return ms;
     }
     return this.snapshot.positionMs;
+  }
+
+  /** 是否有一次显式 seek 仍在等待 decoder 落地（带 1.5s 兜底，避免 seeked 丢失时永远卡住）。 */
+  isSeekInFlight(): boolean {
+    if (this.seekInFlightUntil > 0 && performance.now() >= this.seekInFlightUntil) this.seekInFlightUntil = 0;
+    return this.seekInFlightUntil > 0;
   }
 
   /** 下一首：stepQueue("next") 的快捷方式。 */
@@ -528,7 +560,7 @@ export class MediaService {
 
   private readonly onEnded = (): void => {
     const audio = this.audio;
-    if (!audio) return;
+    if (!audio || audio.ended === false || !this.snapshot.track) return; // 切歌后旧 ended 可能迟到
     const current = this.snapshot.track;
     const owner = this.snapshot.owner ?? "library";
     // 编辑器内只播当前谱面：播完停在曲末，绝不自动下一首或重播（否则队列/页面会跟着串台）。
@@ -548,6 +580,11 @@ export class MediaService {
     }
     const from = this.queue.currentKey !== null ? this.queue.indexByKey.get(this.queue.currentKey) ?? -1 : -1;
     const nextIndex = this.findDistinctStep(from, 1, this.playModeValue === "repeatAll");
+    // 队列里只有当前音源时，保留当前难度并从头重播。
+    if (nextIndex < 0 && this.playModeValue === "repeatAll" && current && this.queue.items.length > 0) {
+      this.play(current, { owner, start: "start" });
+      return;
+    }
     if (nextIndex >= 0) {
       const nextTrack = this.queue.items[nextIndex];
       if (nextTrack) {
@@ -574,6 +611,13 @@ export class MediaService {
     this.commit({ ...this.snapshot, playing: false, error: message });
   };
 
+  private readonly onSeeked = (): void => {
+    this.seekInFlightUntil = 0;
+    const audio = this.audio;
+    if (!audio || this.snapshot.track === null) return;
+    this.commit({ ...this.snapshot, positionMs: toPositionMs(audio) });
+  };
+
   // ---- 内部辅助 ----
 
   private ensureAudio(): MediaAudioElement {
@@ -588,6 +632,7 @@ export class MediaService {
     audio.addEventListener("pause", this.onPause);
     audio.addEventListener("ended", this.onEnded);
     audio.addEventListener("error", this.onError);
+    audio.addEventListener("seeked", this.onSeeked);
     this.audio = audio;
     return audio;
   }
@@ -600,6 +645,7 @@ export class MediaService {
     audio.removeEventListener("pause", this.onPause);
     audio.removeEventListener("ended", this.onEnded);
     audio.removeEventListener("error", this.onError);
+    audio.removeEventListener("seeked", this.onSeeked);
   }
 
   /** 让元素脱离旧资源，避免继续缓冲或从内存里残留音轨。 */

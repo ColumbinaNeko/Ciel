@@ -205,18 +205,43 @@ fn publish(staged: Vec<Pending>) -> Result<(), String> {
                 return Err("external-change".into());
             }
             if file.expected.is_some() {
-                fs::hard_link(&file.target, &file.backup).map_err(|_| "backup-failed")?;
-                if !matches!(version(&file.target), Ok(v) if v == file.expected) {
+                // Hard-link backup where supported; on exFAT/FAT32/network volumes fall back to moving
+                // the original aside so a failed write can still be rolled back.
+                let moved = match fs::hard_link(&file.target, &file.backup) {
+                    Ok(()) => false,
+                    Err(_) => {
+                        fs::rename(&file.target, &file.backup).map_err(|_| "backup-failed")?;
+                        true
+                    }
+                };
+                if !moved && !matches!(version(&file.target), Ok(v) if v == file.expected) {
                     let _ = fs::remove_file(&file.backup);
                     return Err("external-change".into());
                 }
                 if fs::rename(&file.temp, &file.target).is_err() {
-                    let _ = fs::remove_file(&file.backup);
+                    if moved { let _ = fs::rename(&file.backup, &file.target); }
+                    else { let _ = fs::remove_file(&file.backup); }
                     return Err("write-failed".into());
                 }
             } else {
-                // Link creation never replaces a file created after preflight.
-                fs::hard_link(&file.temp, &file.target).map_err(|_| "write-failed")?;
+                // Link creation never replaces a file created after preflight; fall back to create_new
+                // when the volume has no hard-link support.
+                if fs::hard_link(&file.temp, &file.target).is_err() {
+                    let mut created = false;
+                    let copied = (|| -> Result<(), std::io::Error> {
+                        let mut src = fs::File::open(&file.temp)?;
+                        let mut dst = fs::OpenOptions::new().write(true).create_new(true).open(&file.target)?;
+                        created = true;
+                        std::io::copy(&mut src, &mut dst)?;
+                        dst.sync_all()?;
+                        Ok(())
+                    })();
+                    if copied.is_err() {
+                        if created { let _ = fs::remove_file(&file.target); }
+                        return Err("write-failed".into());
+                    }
+                    let _ = fs::remove_file(&file.temp);
+                }
             }
             Ok(())
         })();

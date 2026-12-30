@@ -41,6 +41,18 @@ function fmt(ms: number) {
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
 
+function TransportIcon({ kind }: { kind: "previous" | "next" | "play" | "pause" }) {
+  const size = kind === "play" || kind === "pause" ? 18 : 16;
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+      {kind === "play" ? <path d="M6 4a1 1 0 0 1 1.5-.86l14 8a1 1 0 0 1 0 1.72l-14 8A1 1 0 0 1 6 20Z" /> :
+        kind === "pause" ? <><rect x="5" y="4" width="5" height="16" rx="1.5" /><rect x="14" y="4" width="5" height="16" rx="1.5" /></> :
+        <path transform={kind === "previous" ? "translate(24 0) scale(-1 1)" : undefined}
+          d="M4 5a1 1 0 0 1 1.5-.86l11 7a1 1 0 0 1 0 1.72l-11 7A1 1 0 0 1 4 19ZM18 5a1.5 1.5 0 0 1 3 0v14a1.5 1.5 0 0 1-3 0Z" />}
+    </svg>
+  );
+}
+
 /** Global player bar UI: subscribes to the shared media state, owns no audio element. */
 export function PlayerBar({ set, diff, onPrev, onNext, onEnterEditor }: {
   set: SongSet | null;
@@ -143,9 +155,9 @@ export function PlayerBar({ set, diff, onPrev, onNext, onEnterEditor }: {
       </div>
       <div className="cm-center">
         <div className="cm-controls">
-          <button className="cm-ctrl" onClick={onPrev} aria-label={tr("player.previous")}>◀◀</button>
-          <button className="cm-ctrl play" onClick={toggleWithFade} aria-label={playing ? tr("player.pause") : tr("player.play")}>{playing ? "❚❚" : "▶"}</button>
-          <button className="cm-ctrl" onClick={onNext} aria-label={tr("player.next")}>▶▶</button>
+          <button className="cm-ctrl" onClick={onPrev} aria-label={tr("player.previous")}><TransportIcon kind="previous" /></button>
+          <button className="cm-ctrl play" onClick={toggleWithFade} aria-label={playing ? tr("player.pause") : tr("player.play")}><TransportIcon kind={playing ? "pause" : "play"} /></button>
+          <button className="cm-ctrl" onClick={onNext} aria-label={tr("player.next")}><TransportIcon kind="next" /></button>
           <button className="cm-ctrl cm-mode" onClick={cycleMode} aria-label={tr(modeKey(mode))} title={tr(modeKey(mode))} aria-pressed={mode !== "sequential"}><ModeIcon mode={mode} /></button>
           <label className="cm-rate" title={tr("player.rate")}>
             <input type="range" {...playerRange((rate - 0.5) / 1.5)} min={0.5} max={2} step={0.05} value={rate} aria-label={tr("player.rate")} onChange={(e) => { const v = Number(e.target.value); setRateState(v); media.setPlaybackRate(v); }} />

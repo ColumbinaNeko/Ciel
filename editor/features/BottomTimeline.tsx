@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 import { createPortal } from "react-dom";
 import type { ManiaNote, TimingPoint } from "../types/index";
 import type { Waveform } from "../hooks/useWaveform";
-import { CloseIcon } from "../components/ui/Icons";
+import { BookmarkIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "../components/ui/Icons";
 import { reduceMotion, renderScale, usePerformanceMode } from "../state/performanceMode";
 import type { AudioSeekSignal, AudioSeekTransition } from "../lib/audioSeek";
 import { timelineDragStarted, timelineSeekTransition } from "../lib/timelineInput";
@@ -151,7 +151,7 @@ function paintSlimScene(
   const right = Math.max(left + 8, width - SLIM_MARGIN);
   const track = right - left;
   const baseline = SLIM_BASELINE;
-  const bandTop = 4;
+  const bandTop = 7;
   const bandHeight = baseline - bandTop;
   const mapTime = (ms: number) => left + (Math.max(0, Math.min(duration, ms)) / Math.max(1, duration)) * track;
 
@@ -186,7 +186,7 @@ function paintSlimScene(
       for (let i = 0; i < DENSITY_BUCKETS; i++) {
         const value = density[i];
         if (value === 0) continue;
-        const h = Math.max(1.5, (value / peak) * (SLIM_BASELINE - 4));
+        const h = Math.max(1.5, (value / peak) * bandHeight);
         const inSection = inside(((i + 0.5) / DENSITY_BUCKETS) * duration);
         ctx.fillStyle = inSection ? accentSoftRgbCss(0.98) : accentRgbCss(0.84);
         ctx.fillRect(left + i * column, baseline - h, Math.max(1, column - 0.3), h);
@@ -208,21 +208,29 @@ function paintSlimScene(
       }
       sv = value;
     }
+    // Thin only the overview, keeping hit testing and source times intact.
+    let lastTempo = -Infinity;
+    let lastSv = -Infinity;
     for (const point of ordered) {
       if (point.time < 0 || point.time > duration) continue;
       const x = mapTime(point.time);
       if (point.uninherited) {
+        if (x - lastTempo < 6) continue;
+        lastTempo = x;
+        ctx.fillStyle = "rgba(240,95,114,0.48)";
+        ctx.fillRect(Math.floor(x), bandTop, 1, bandHeight);
         ctx.fillStyle = RED_MARK;
-        ctx.fillRect(x - 0.75, bandTop, 1.5, bandHeight);
         ctx.beginPath();
         ctx.moveTo(x - 3, bandTop);
         ctx.lineTo(x + 3, bandTop);
-        ctx.lineTo(x, bandTop + 6);
+        ctx.lineTo(x, bandTop + 4);
         ctx.closePath();
         ctx.fill();
       } else if (Math.abs(point.sv - 1) > 0.001 && !silentKiai.has(point.time)) {
-        ctx.fillStyle = accentRgbCss(0.85);
-        ctx.fillRect(x - 0.6, baseline - 19, 1.2, 19);
+        if (x - lastSv < 3) continue;
+        lastSv = x;
+        ctx.fillStyle = accentSoftRgbCss(0.7);
+        ctx.fillRect(Math.floor(x), baseline + 2, 1, 3);
       }
     }
   }
@@ -239,7 +247,7 @@ function paintSlimScene(
       if (bookmark < 0 || bookmark > duration) continue;
       const x = mapTime(bookmark);
       ctx.beginPath();
-      ctx.roundRect(x - 1, baseline - (baseline - 1), 2, 6, 1);
+      ctx.roundRect(x - 1.5, 1, 3, 4, 1);
       ctx.fill();
     }
   }
@@ -1097,7 +1105,7 @@ export function BottomTimeline(props: Props) {
     >
       <canvas
         ref={canvasRef}
-        className="block h-full w-full cursor-pointer touch-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
+        className="block h-full w-full cursor-pointer touch-none focus-visible:outline-none"
         data-editor-keys="own"
         tabIndex={0}
         role="slider"
@@ -1171,19 +1179,21 @@ export function BottomTimeline(props: Props) {
             type="button"
             onClick={onPreviousBookmark}
             disabled={!onPreviousBookmark}
-            className="rounded px-1.5 py-1 text-amber-300 transition duration-150 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-40"
+            className="flex items-center gap-0.5 rounded-md px-1.5 py-1 text-amber-300 transition duration-150 hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none disabled:opacity-40"
             title={t("timeline.previousBookmark")}
           >
-            ‹ ⚑
+            <ChevronLeftIcon className="h-3 w-3" />
+            <BookmarkIcon className="h-3 w-3" />
           </button>
           <button
             type="button"
             onClick={onNextBookmark}
             disabled={!onNextBookmark}
-            className="rounded px-1.5 py-1 text-amber-300 transition duration-150 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 disabled:opacity-40"
+            className="flex items-center gap-0.5 rounded-md px-1.5 py-1 text-amber-300 transition duration-150 hover:bg-white/10 focus-visible:bg-white/10 focus-visible:outline-none disabled:opacity-40"
             title={t("timeline.nextBookmark")}
           >
-            ⚑ ›
+            <BookmarkIcon className="h-3 w-3" />
+            <ChevronRightIcon className="h-3 w-3" />
           </button>
           {onToggleLoop && (
             <button

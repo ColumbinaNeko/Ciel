@@ -239,7 +239,7 @@ function TargetRow({
           type="button"
           aria-expanded={expanded}
           onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1.5 pl-2 pr-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1.5 pl-2 pr-1 text-left focus-visible:bg-white/[0.06] focus-visible:outline-none"
         >
           <span className="h-7 w-9 shrink-0 overflow-hidden rounded-md border border-white/10 bg-ink-900/70">
             <span className="block h-full w-full scale-[1.35]">{target.illustration}</span>

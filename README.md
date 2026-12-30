@@ -17,7 +17,7 @@ Ciel 是面向 osu!mania 玩家和谱师的本地桌面工具：读取本机 osu
 ### 运行
 
 1. **系统要求**：Windows 10/11，需要 WebView2 Runtime（Windows 11 自带；Windows 10 通常随 Edge 已安装）。
-2. **直接运行 `ciel.exe`**：目前只分发单个可执行文件，没有安装包。双击即可，不需要 Node.js 或 Rust。
+2. 从 [GitHub Releases](https://github.com/ColumbinaNeko/Ciel/releases) 下载并运行 **Ciel-Setup.exe**，安装到当前 Windows 用户。自己编译的单文件版可直接运行 ciel.exe。
 3. **选择曲库**：第一次打开若曲库为空或提示失败，点曲库标题右侧的「更换目录」，选中你的 osu! `Songs` 文件夹（例如 `C:\Users\<你>\AppData\Local\osu!\Songs`）；选一次后会记住。想先用仓库自带的测试谱面试手，可以选 `debug/Songs`（三套：Theoi、AIZO、How To Play Jumpstream）。
 4. 目前没有代码签名，首次运行可能被 SmartScreen 提示，选择「仍要运行」即可。
 
@@ -84,11 +84,26 @@ Relay 只监听一个本机端口。端口被占用时，服务会停止并提�
 
 ### 数据与备份
 
-- **本地优先**：桌面版数据和设置默认位于 `%APPDATA%\app.ciel.desktop\ciel_data\`，可在「设置 → 通用 → 存储」修改位置；Web 版保存在浏览器本地。
+- **本地优先**：桌面版数据和设置默认位于 `%APPDATA%\app.ciel.desktop\ciel_data\`，可在「设置 → 通用 → 存储与备份」修改位置。Web 版保存在浏览器本地。
 - **事务式桌面持久化**：保存时先写入完整的新数据代并校验，再切换指针；保留最近几代，减少写到一半损坏数据的风险。
 - **备份**：设置页可导出/恢复 `ciel-backup-YYYYMMDD.zip`，包含 Ciel 的设置、收藏、歌单、本地项目、书签、版本快照与预设等。
 
 ---
+
+## 更新 Windows 版
+
+在「关于 → 检查更新」手动查询 GitHub 最近 30 条发布记录，包括带 `Ciel-Setup.exe` 或旧版 `Ciel.exe` 的测试版。检查不会上传谱面或本地设置，也不会自动下载或运行程序。
+
+1. 在「设置 → 通用 → 存储与备份」确认实际数据路径，导出备份。原曲库和外部媒体请另行备份。
+2. 保存编辑并正常退出 Ciel。安装版直接运行新版安装包覆盖更新。旧单文件版首次切换请手动从 Releases 下载安装包。同一 Windows 用户下两种版本共用数据位置配置。
+3. 启动新版，核对存储路径、曲库和本地项目。若使用自定义目录，请保留 `%APPDATA%\app.ciel.desktop\storage-location.json`（位置配置）以及实际的 `ciel_data` 目录（数据）。配置里的 `baseDir` 指向它的父目录。通过 `CIEL_DATA_DIR` 启动时，该变量直接指定数据根，优先级最高，更新后也要沿用。
+4. 盘符变化、外接盘离线或权限不足时，先恢复原路径再重试。不要删除位置配置或创建空目录代替旧数据。换电脑时需另行迁移数据与位置配置，或在新环境恢复导出的备份。
+
+### 升级保护与恢复
+
+桌面版检测到上次写入的应用版本不同或旧存档未记录版本时，会在载入已有数据前创建 `<实际数据根>\upgrade-backups\before-<新版版本号>\`。每个目标版本保留第一份快照。快照不含外部曲库和缓存，不随日常存档轮换清理。首次空库不生成快照。备份失败或发现不兼容的格式时会停止启动。
+
+自动快照是文件夹，不能当作 ZIP 导入。优先用设置中的手动 ZIP 备份恢复。若需从自动快照恢复，先退出 Ciel，将带有 `.complete` 的快照复制到数据根以外，另存整个现有数据根。将快照内容复制到原路径下的空 `ciel_data` 目录，保留 `meta.json` 和子目录结构（旧单文件存档则保留 `ciel-data.json`）。用兼容版本启动并核对数据。不要直接覆盖已有的 `manifest.json` 和 `generations`，否则应用会优先读取原存档。
 
 ## 开发
 
@@ -123,14 +138,21 @@ npm run dev:desktop
 
 仓库自带三套测试谱面。Web 开发服务器和预览服务器通过 Vite 读取 `debug/Songs/`，无需配置个人曲库。测试与数据隔离步骤见[开发与验证流程](docs/WORKFLOW.md)。
 
+### 开发版诊断
+
+通过 `npm run dev:web` 或 `npm run dev:desktop` 启动，在「设置 → 调试」查看本次会话。复现前可清空记录并插入标记，复现后复制报告或导出 JSON，附上复现步骤和预期结果。事件时间使用 UTC，跳转位置使用音频毫秒。
+
+最近 100 条事件仅驻留内存，包括播放状态变化、定位、未捕获异常、未处理的 Promise 拒绝和部分应用警告。报告省略原始错误消息、曲名和本机绝对路径，不自动上传。原生 Rust 崩溃需另查终端。正式构建和 Vite 生产预览不启用此功能。
+
 ### 构建
 
 ```bash
 npm run build          # 类型检查 + 构建 Web 前端到 dist/
 npm run build:desktop  # 桌面 release → src-tauri/target/release/ciel.exe
+npm run build:installer  # 编译单文件版并生成 NSIS 安装包
 ```
 
-当前桌面配置只输出单个 `ciel.exe`（`bundle.active = false`），前端资源已嵌入；需要安装包时先在 `src-tauri/tauri.conf.json` 打开 bundle 后再执行 `tauri build`。
+本地默认只生成单个 ciel.exe。安装包使用独立副本，输出到 `src-tauri/target/installer/release/bundle/nsis/`。GitHub Release 只发布安装包。
 
 ### 测试与检查
 
@@ -170,13 +192,6 @@ Ciel/
 ```
 
 更多开发约定见 [开发、验证与审核流程](docs/WORKFLOW.md)。
-
-### 当前状态
-
-- 应用版本以 `package.json` 为准。使用 `npm version --no-git-tag-version <新版本号>` 同步 npm 和桌面端版本文件，不自动提交或打标签。
-- 平台：Windows 桌面版（Tauri 2）；Web 版用于开发与预览。
-- 尚未配置安装包打包与代码签名；直接分发 `ciel.exe` 时需要目标机器安装 WebView2 Runtime，且可能触发系统 SmartScreen 提示。
-- 仍在完善的方向包括：SV 工具与更完整的时序编辑、Web 端持久化容量与可靠性、更多界面与格式细节。
 
 ---
 

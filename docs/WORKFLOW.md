@@ -51,7 +51,14 @@ Web 界面回归时，先确认同一开发或预览地址的 `/api/info` 返回
 - 复审意见区分阻塞项与可选建议；阻塞项解决并复测后才结束。
 - 最终回复只给：根因、改了什么、验证的真实结果/数字、提交号与 release 大小时间（若重编）、尚未验证项或备份位置；不写过程流水账。
 
-## 4. 参考资料
+## 4. 版本与发布
+
+- 版本号唯一来源是 `package.json`。发版时用 `npm version --no-git-tag-version <新版本号>`：它会同步 `package-lock.json`、`src-tauri/Cargo.toml`/`Cargo.lock` 的 `ciel` 与 `crates/ciel-bpm/Cargo.toml`/`Cargo.lock` 的 `ciel-bpm`（`scripts/sync-version.mjs`），不自动提交或打标签。`npm run build` 会先 `--check` 校验一致性；`src-tauri/tauri.conf.json` 的 `version` 引用 `../package.json`，应用内版本显示在「关于」对话框中。
+- 新增随应用版本走的 crate/清单时，把它加进 `scripts/sync-version.mjs` 的 `targets`，不要手改各处版本号。
+- 发布走 tag：tag 必须正好是 `v<package.json 的 version>`（`.github/workflows/release.yml` 会校验），工作流构建 Windows 单文件 `Ciel.exe` 并以 prerelease 发布测试版。
+- 安装界面：NSIS 向导用 MUI2 浅色页面 + 深色品牌侧栏。资产都在 `src-tauri/installer/`：`art/make_art.py` 生成 `art/header.bmp`、`art/sidebar.bmp`（改设计重跑脚本）；`hooks.nsh` 管配色与 MUI 页面文案绑定；`lang/{zh-CN,en}.nsh` 是页面文案；`src-tauri/tauri.installer.conf.json` 通过 `headerImage` / `sidebarImage` / `installerHooks` / `customLanguageFiles` 接入。改完用 `npm run bundle:installer` 重打安装包（先用 `npm run build:desktop` 出 `ciel.exe`），别直接改 `target/installer` 里的生成产物。
+
+## 5. 参考资料
 
 - Google Engineering Practices — The Standard of Code Review: https://google.github.io/eng-practices/review/reviewer/standard.html
 - Google Engineering Practices — Small CLs: https://google.github.io/eng-practices/review/developer/small-cls.html

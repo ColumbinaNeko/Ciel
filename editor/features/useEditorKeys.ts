@@ -175,7 +175,8 @@ export function useEditorKeys({
         reverseSelection();
         return true;
       }
-      if (matchesBind(event.code, binds.shuffleSelection)) {
+      // If a legacy/custom config still maps shuffle and slow-mo to the same key, slow-mo wins.
+      if (binds.shuffleSelection && binds.shuffleSelection !== binds.slowMo && matchesBind(event.code, binds.shuffleSelection)) {
         event.preventDefault();
         shuffleSelection();
         return true;

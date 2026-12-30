@@ -18,26 +18,25 @@ function loadEncoder(): Promise<LameCtor> {
   }
   return loading;
 }
-export async function encodeMp3(channels: Float32Array[], sampleRate: number, bitrate = 192): Promise<Blob> {
+export async function encodeMp3(blocks: AsyncIterable<Float32Array[]>, sampleRate: number, bitrate = 192): Promise<Blob> {
   const Ctor = await loadEncoder();
-  const channelCount = Math.min(2, Math.max(1, channels.length));
-  const encoder = new Ctor(channelCount, sampleRate, bitrate);
-  const left = channels[0] ?? new Float32Array(0);
-  const right = channels[1] ?? left;
-  const length = left.length;
+  const encoder = new Ctor(2, sampleRate, bitrate);
   const BLOCK = 1152;
   const li = new Int16Array(BLOCK);
   const ri = new Int16Array(BLOCK);
   const chunks: Uint8Array[] = [];
-  for (let i = 0; i < length; i += BLOCK) {
-    const n = Math.min(BLOCK, length - i);
-    for (let k = 0; k < n; k++) {
-      const a = Math.max(-1, Math.min(1, left[i + k]));
-      li[k] = a < 0 ? a * 0x8000 : a * 0x7fff;
-      if (channelCount > 1) { const b = Math.max(-1, Math.min(1, right[i + k])); ri[k] = b < 0 ? b * 0x8000 : b * 0x7fff; }
+  for await (const [left, right] of blocks) {
+    for (let i = 0; i < left.length; i += BLOCK) {
+      const n = Math.min(BLOCK, left.length - i);
+      for (let k = 0; k < n; k++) {
+        const a = Math.max(-1, Math.min(1, left[i + k]));
+        const b = Math.max(-1, Math.min(1, right[i + k]));
+        li[k] = a < 0 ? a * 0x8000 : a * 0x7fff;
+        ri[k] = b < 0 ? b * 0x8000 : b * 0x7fff;
+      }
+      const part = encoder.encodeBuffer(li.subarray(0, n), ri.subarray(0, n));
+      if (part.length > 0) chunks.push(new Uint8Array(part));
     }
-    const part = channelCount > 1 ? encoder.encodeBuffer(li.subarray(0, n), ri.subarray(0, n)) : encoder.encodeBuffer(li.subarray(0, n));
-    if (part.length > 0) chunks.push(new Uint8Array(part));
   }
   const tail = encoder.flush();
   if (tail.length > 0) chunks.push(new Uint8Array(tail));

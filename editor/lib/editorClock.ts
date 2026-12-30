@@ -13,6 +13,9 @@ export type EditorClockState = {
   rate: number;
   /** 上一次外推的 performance.now 读数。 */
   last: number;
+  seekTarget?: number;
+  /** 该次 seek 的兜底截止时刻（同上 performance.now 时间轴）；超时后放弃锁定并接受实际位置。 */
+  seekDeadline?: number;
 };
 
 export function createEditorClock(pos: number, now: number): EditorClockState {
@@ -27,6 +30,7 @@ export function syncEditorClock(
   rate: number,
   now: number,
 ): void {
+  if (!playing) { c.seekTarget = undefined; c.seekDeadline = undefined; }
   if (c.playing !== playing || c.rate !== rate) {
     c.playing = playing;
     c.rate = rate;
@@ -52,11 +56,29 @@ export function syncEditorClock(
   }
 }
 
-/** 读取当前时间：播放中从上一次对齐点按倍率外推，暂停时停在快照位置。 */
-export function readEditorClock(c: EditorClockState, now: number): number {
+/** 读取当前时间：播放中从上一次对齐点按倍率外推，暂停时停在快照位置。
+ *  seekTarget 有效期间锁在目标位置（不采用 decoder 落地前的旧 liveMs）；等 seek 结束
+ *  （seekInFlight=false）且实际位置接近目标（或兜底超时）后再恢复跟随实际播放。 */
+export function readEditorClock(c: EditorClockState, now: number, liveMs?: number, seekInFlight = false): number {
   const dt = Math.max(0, now - c.last);
   c.last = now;
   if (!c.playing) return c.pos;
+  if (c.seekTarget !== undefined) {
+    c.virtual = c.seekTarget;
+    if (liveMs !== undefined && Number.isFinite(liveMs) && !seekInFlight) {
+      const near = Math.abs(liveMs - c.seekTarget) <= 250;
+      const expired = now > (c.seekDeadline ?? 0);
+      if (near || expired) {
+        c.seekTarget = undefined;
+        c.seekDeadline = undefined;
+        c.virtual = liveMs;
+        c.pos = liveMs;
+        c.snapPos = liveMs;
+        return liveMs;
+      }
+    }
+    return c.virtual;
+  }
   c.virtual += dt * c.rate;
   return c.virtual;
 }

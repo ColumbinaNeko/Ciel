@@ -76,6 +76,8 @@ export const zh: Record<string, string> = {
   "file.exportQua": "导出 .qua",
   "file.exportMc": "导出 .mc",
   "file.backups": "备份…",
+  "file.openText": "以其他方式打开",
+  "file.openTextFailed": "无法打开谱面文本副本，请检查默认文本编辑器和缓存目录。",
 
   "hitsoundBar.auto": "跟随时间点",
   "hitsoundBar.autoTitle": "跟随时间点上的音效设置",
@@ -555,6 +557,7 @@ export const zh: Record<string, string> = {
   "shell.redoTitle": "重做 (Ctrl+Y / Ctrl+Shift+Z)",
   "shell.redo": "重做",
   "shell.downloadTitle": "序列化 .osu 并通过浏览器下载（不写回服务器或原文件）",
+  "shell.closeStorageFailed": "存储还没有写入成功。仍要关闭吗？最近的更改可能会丢失。",
   "shell.download": "下载 .osu",
   "shell.settingsBody": "Ciel 当前在编辑器内不提供应用设置；请返回曲库，在主界面的「设置」页调整。",
   "shell.readOnlyNoAudio": "无音源",

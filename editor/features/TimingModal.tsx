@@ -167,10 +167,10 @@ export const TimingModal = memo(function TimingModal({
   applyRef.current = applyTap;
 
   useEffect(() => {
-    if (bpm === null || offset === null || count < TAP_MIN) return;
+    if (tapApplied || bpm === null || offset === null || count < TAP_MIN) return;
     const timer = window.setTimeout(() => { applyRef.current(bpm, offset); setTapApplied(true); }, 500);
     return () => window.clearTimeout(timer);
-  }, [bpm, offset, count]);
+  }, [bpm, offset, count, timingPoints, tapApplied]);
 
   // 只估整首单一 BPM：换音频/换 rate 后旧的检测结果作废。
   useEffect(() => {
