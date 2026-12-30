@@ -25,7 +25,14 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
+      - name: Install pinned npm and Rust MSVC
+        run: |
+          $npm = (Get-Content package.json -Raw | ConvertFrom-Json).packageManager
+          npm install --global $npm --no-audit --no-fund
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup show active-toolchain
+          rustc -vV
       - name: Check release version
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version

@@ -21,6 +21,6 @@
 python src-tauri/installer/art/make_art.py
 ```
 
-改完位图或文案后重打安装包即可：`npm run bundle:installer`（需要有已编好的 `src-tauri/target/release/ciel.exe`）。
+仅修改位图或文案且已有同版本 MSVC 程序时，运行 `npm run bundle:installer`。升级版本后运行 `npm run build:installer`。详见[构建指南](../../../docs/BUILD.md)。
 
-目录页和底栏采用深色底，浏览与导航按钮保留原生样式。打包脚本在 Tauri 生成的 x64 脚本中插入 directory.nsh 后再次运行 NSIS，目录页布局按可用高度缩放。保留 Tauri 内置语言包，额外文案在 hooks.nsh 的 NSIS_HOOK_PREFINISHPAGE 中加载，避免覆盖升级和卸载提示。
+目录页和底栏采用深色底，浏览与导航按钮保留原生样式。打包脚本在 Tauri 生成的 x64 脚本中插入 `directory.nsh` 及安装和卸载进度页样式，再运行 NSIS，目录页布局按可用高度缩放。保留 Tauri 内置语言包，额外文案在 hooks.nsh 的 NSIS_HOOK_PREFINISHPAGE 中加载，避免覆盖升级和卸载提示。

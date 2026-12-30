@@ -1,7 +1,8 @@
 {
   "name": "ciel",
   "private": true,
-  "version": "1.0.0-alpha.3",
+  "packageManager": "npm@12.0.2",
+  "version": "1.0.0-alpha.4",
   "license": "MIT",
   "author": "ColumbinaNeko (https://github.com/ColumbinaNeko)",
   "repository": {
@@ -15,10 +16,10 @@
     "build": "node scripts/sync-version.mjs --check && tsc --noEmit && vite build",
     "preview": "vite preview",
     "dev:web": "vite --open=false",
-    "dev:desktop": "npm run tauri -- dev",
-    "build:desktop": "npm run tauri -- build --no-bundle",
+    "dev:desktop": "scripts\\msvc.cmd dev",
+    "build:desktop": "scripts\\msvc.cmd build",
     "build:installer": "npm run build:desktop && npm run bundle:installer",
-    "bundle:installer": "node scripts/bundle-installer.mjs",
+    "bundle:installer": "scripts\\msvc.cmd bundle",
     "tauri": "tauri",
     "check:core": "node scripts/check-core.mjs",
     "check:formats": "node scripts/check-formats.mjs",
