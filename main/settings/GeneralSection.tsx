@@ -2,6 +2,7 @@ import { isDesktop } from "../../app/capabilities";
 import { useEffect, useRef, useState } from "react";
 import { setAppLanguage, useAppLanguage } from "../../app/i18n";
 import { exportBackup, restoreBackup } from "../../shared/backup";
+import { isEditorDirty } from "../../editor/lib/dirtyGuard";
 import { isFileStorageEnabled } from "../../app/storage";
 import { getStorageLocationInfo, pickStorageBaseDir, relocateStorage, type StorageLocationInfo } from "../../app/storageLocation";
 import {
@@ -42,7 +43,7 @@ function formatBytes(bytes: number): string {
   return bytes + " B";
 }
 
-export default function GeneralSection({ settings, update }: SectionProps) {
+export default function GeneralSection({ settings, update, embedded = false, onBusyChange }: SectionProps & { embedded?: boolean; onBusyChange?: (busy: boolean) => void }) {
   const lang = useAppLanguage();
   const ts = (key: SettingsTextKey, params?: SettingsTextParams) => translateSettings(lang, key, params);
   const [portDraft, setPortDraft] = useState<string | null>(null);
@@ -59,6 +60,8 @@ export default function GeneralSection({ settings, update }: SectionProps) {
   };
   const handleBackupImport = async (file: File | undefined) => {
     if (!file || backupBusy) return;
+    // 编辑器内嵌设置：恢复备份会重载页面，先拦下未保存的编辑（C9）。
+    if (embedded && isEditorDirty() && !window.confirm(ts("general.editorDirtyConfirm"))) return;
     setBackupBusy(true); setBackupMessage(null);
     try {
       await restoreBackup(file);
@@ -80,6 +83,8 @@ export default function GeneralSection({ settings, update }: SectionProps) {
   }, []);
   const moveStorage = async (baseDir: string | null) => {
     if (storageBusy) return;
+    // 编辑器内嵌设置：迁移会搬走当前数据，先拦下未保存的编辑（C9）；取消时保持原位置。
+    if (embedded && isEditorDirty() && !window.confirm(ts("general.editorDirtyConfirm"))) return;
     setStorageBusy(true);
     setStorageMessage(null);
     const result = await relocateStorage(baseDir);
@@ -98,8 +103,15 @@ export default function GeneralSection({ settings, update }: SectionProps) {
   };
   const [background, setBackground] = useState(() => getLibraryBackground());
   const [busy, setBusy] = useState(false);
+  // G11：备份导入/存储迁移/背景图处理任一进行中，都把忙状态提升到设置页级（禁导航/返回与重复操作）。
+  const busyAny = backupBusy || storageBusy || busy;
+  useEffect(() => {
+    onBusyChange?.(busyAny);
+  }, [busyAny, onBusyChange]);
+  useEffect(() => () => { onBusyChange?.(false); }, [onBusyChange]);
   const [imageError, setImageError] = useState<string | null>(null);
   const [resetDone, setResetDone] = useState(false);
+  const [resetFailed, setResetFailed] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const resetTimer = useRef<number | null>(null);
 
@@ -140,11 +152,20 @@ export default function GeneralSection({ settings, update }: SectionProps) {
   };
 
   const restoreDefaults = () => {
-    resetCielSettings();
-    setBackground(null);
+    const result = resetCielSettings();
     setImageError(null);
-    setResetDone(true);
     if (resetTimer.current !== null) window.clearTimeout(resetTimer.current);
+    if (!result.ok) {
+      // 存储只读/发布失败：内存与界面都保留旧设置和背景，只提示失败。
+      setBackground(getLibraryBackground());
+      setResetDone(false);
+      setResetFailed(true);
+      resetTimer.current = window.setTimeout(() => setResetFailed(false), 3600);
+      return;
+    }
+    setBackground(null);
+    setResetFailed(false);
+    setResetDone(true);
     resetTimer.current = window.setTimeout(() => setResetDone(false), 3600);
   };
 
@@ -516,7 +537,7 @@ export default function GeneralSection({ settings, update }: SectionProps) {
           <div className="cs-reset-row">
             <HoldButton label={ts("general.reset.hold")} holdMs={settings.holdConfirmMs} onConfirm={restoreDefaults} />
             <span className="cs-reset-ms">{ts("general.reset.seconds", { seconds: (settings.holdConfirmMs / 1000).toFixed(2) })}</span>
-            {resetDone ? <span className="cs-ok" role="status">{ts("general.reset.done")}</span> : null}
+            {resetFailed ? <span className="cs-reset-ms" role="alert">{ts("general.reset.failed")}</span> : resetDone ? <span className="cs-ok" role="status">{ts("general.reset.done")}</span> : null}
           </div>
         </SettingRow>
       </SettingsSection>

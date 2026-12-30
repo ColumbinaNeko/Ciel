@@ -22,5 +22,5 @@ export type { PlayQueue, QueueDirection, QueueStep } from "./queue";
 /** 全站共享的默认播放器；底层音频元素在首次播放时才创建，import 本身没有 DOM 副作用。 */
 export const media = new MediaService();
 
-export { decodeWaveform } from "./waveform";
-export type { WaveformData } from "./waveform";
+export { decodeWaveform, releaseWaveform, waveformBucketAt } from "./waveform";
+export type { WaveformData, WaveformConsumer } from "./waveform";

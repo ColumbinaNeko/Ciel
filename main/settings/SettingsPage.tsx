@@ -77,6 +77,8 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
   const ts = (key: SettingsTextKey, params?: SettingsTextParams) => translateSettings(lang, key, params);
   const [tab, setTab] = useState<PageTab>("general");
   const [query, setQuery] = useState("");
+  /** G11：设置页级忙状态（由 GeneralSection 的存储/备份/背景图操作上报）：期间禁止返回、切页签与 Esc 退出。 */
+  const [pageBusy, setPageBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -88,7 +90,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || composing(event)) return;
+      if (event.defaultPrevented || composing(event) || pageBusy) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
         searchRef.current?.focus();
@@ -109,7 +111,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [query, onBack]);
+  }, [query, onBack, pageBusy]);
 
   // Alt + 滚轮：按通用里选定的目标增减数值。编辑器视图里的时间轴缩放不在这里落盘。
   useEffect(() => {
@@ -147,6 +149,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
   };
 
   const pickTab = (next: PageTab) => {
+    if (pageBusy) return;
     setTab(next);
     setQuery("");
     contentRef.current?.scrollTo({ top: 0 });
@@ -167,6 +170,8 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
         className={embedded ? "cs-root cs-embedded" : "cs-root"}
         data-performance={settings.performanceMode ? "on" : "off"}
         data-searching={searching ? "true" : undefined}
+        aria-busy={pageBusy}
+        data-page-busy={pageBusy ? "true" : undefined}
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
       >
@@ -178,7 +183,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
 
         <div className="cs-shell">
           <header className="cs-topbar">
-            <button type="button" className="cs-back" onClick={onBack} title={backLabel ?? ts("page.back")} aria-label={backLabel ?? ts("page.back")}>
+            <button type="button" className="cs-back" disabled={pageBusy} onClick={onBack} title={backLabel ?? ts("page.back")} aria-label={backLabel ?? ts("page.back")}>
               <span className="cs-back-arrow" aria-hidden="true">←</span>
               <span>{backLabel ?? ts("page.back")}</span>
             </button>
@@ -234,6 +239,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
                     aria-controls={"cs-panel-" + id}
                     tabIndex={active || (searching && id === tab) ? 0 : -1}
                     className={"cs-nav-item" + (active ? " is-on" : "")}
+                    disabled={pageBusy}
                     onClick={() => pickTab(id)}
                   >
                     <TabIcon tab={id} />
@@ -264,7 +270,7 @@ export default function SettingsPage({ onBack, backLabel, embedded = false }: Se
                 {groups.map(({ id, text }) => (
                   <div key={id} className="cs-group" data-category={id}>
                     {searching ? <div className="cs-search-cat">{text.label}</div> : null}
-                    {id === "general" && <GeneralSection settings={settings} update={update} />}
+                    {id === "general" && <GeneralSection settings={settings} update={update} embedded={embedded} onBusyChange={setPageBusy} />}
                     {id === "graphics" && <GraphicsSection settings={settings} update={update} />}
                     {id === "editor" && (
                       <>

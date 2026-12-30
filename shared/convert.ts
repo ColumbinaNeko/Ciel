@@ -177,14 +177,23 @@ export function chartToQua(chart: SimpleChart): string {
 export function chartToOsuText(chart: SimpleChart): string {
   const keys = chart.keys;
   const reds = (chart.timings ?? []).filter((t) => Number.isFinite(t.time) && t.bpm > 0).slice().sort((a, b) => a.time - b.time);
-  const redLines = reds.length
-    ? reds.map((t) => Math.round(t.time) + "," + (60000 / t.bpm) + ",4,1,0,100,1,0")
-    : [Math.round(chart.offset || 0) + "," + (60000 / (chart.bpm > 0 ? chart.bpm : 120)) + ",4,1,0,100,1,0"];
+  // A16：红线与绿线按时间合并排序写入（同刻红线在前，再按原顺序），解析端按文件顺序读回，不依赖“先红线后绿线”的分组。
+  const redRows = reds.length
+    ? reds.map((t, seq) => ({ time: t.time, kind: 0, seq, line: Math.round(t.time) + "," + (60000 / t.bpm) + ",4,1,0,100,1,0" }))
+    : [{ time: Number.isFinite(chart.offset) ? chart.offset : 0, kind: 0, seq: 0, line: Math.round(chart.offset || 0) + "," + (60000 / (chart.bpm > 0 ? chart.bpm : 120)) + ",4,1,0,100,1,0" }];
+  const greenRows = (chart.svs ?? [])
+    .filter((g) => Number.isFinite(g.time))
+    .slice()
+    .sort((a, b) => a.time - b.time)
+    .map((g, seq) => ({ time: g.time, kind: 1, seq, line: Math.round(g.time) + "," + (-100 / Math.max(0.01, g.sv)) + ",4,1,0,100,0,0" }));
+  const timingLines = [...redRows, ...greenRows]
+    .sort((a, b) => a.time - b.time || a.kind - b.kind || a.seq - b.seq)
+    .map((row) => row.line);
   const lines = [
     "osu file format v14", "", "[General]", "AudioFilename: audio.mp3", "PreviewTime: -1", "Mode: 3", "",
     "[Metadata]", "Title:" + chart.title, "Artist:" + chart.artist, "Creator:" + chart.creator, "Version:" + chart.version, "",
     "[Difficulty]", "HPDrainRate:8", "CircleSize:" + keys, "OverallDifficulty:8", "",
-    "[TimingPoints]", ...redLines, ...(chart.svs ?? []).slice().sort((a, b) => a.time - b.time).map((g) => Math.round(g.time) + "," + (-100 / Math.max(0.01, g.sv)) + ",4,1,0,100,0,0"), "", "[HitObjects]",
+    "[TimingPoints]", ...timingLines, "", "[HitObjects]",
   ];
   for (const n of chart.notes.slice().sort((a, b) => a.start - b.start || a.column - b.column)) {
     const x = Math.min(511, Math.max(0, Math.floor(((n.column + 0.5) * 512) / keys)));
@@ -323,9 +332,13 @@ export function parseQuaChart(text: string): SimpleChart {
 
 /** Parse a Malody .mc Key-mode JSON document (current schema: column scalar, endbeat for LN, time[] with BPM changes). */
 export function parseMalodyChart(text: string): SimpleChart {
-  const doc = JSON.parse(text) as { meta?: { version?: string; creator?: string; mode_ext?: { column?: number }; song?: { title?: string; artist?: string; creator?: string } }; time?: { beat?: number[]; bpm?: number }[]; note?: { beat?: number[]; endbeat?: number[]; column?: number | number[]; type?: number }[] };
+  const doc = JSON.parse(text) as { meta?: { mode?: number; version?: string; creator?: string; mode_ext?: { column?: number }; song?: { title?: string; artist?: string; creator?: string } }; time?: { beat?: number[]; bpm?: number }[]; note?: { beat?: number[]; endbeat?: number[]; column?: number | number[]; type?: number }[] };
   const song = doc.meta?.song ?? {};
-  const keys = Math.max(1, Math.round(doc.meta?.mode_ext?.column ?? 4));
+  // A19：Malody 的 mode 0 才是 Key 模式（缺省沿用旧文件以支持无 mode 的旧导出）；其它模式不是 mania 谱面，拒绝解析。
+  if (doc.meta?.mode !== undefined && doc.meta.mode !== 0) throw new Error("malody: unsupported mode " + String(doc.meta.mode));
+  // 键数与 osu!mania 的取值范围一致，夹在 1..18；非数值列数回退到 4。
+  const rawColumn = Number(doc.meta?.mode_ext?.column ?? 4);
+  const keys = Number.isFinite(rawColumn) ? Math.max(1, Math.min(18, Math.round(rawColumn))) : 4;
   const rawTimes = (doc.time ?? []).filter((t) => Array.isArray(t.beat) && typeof t.bpm === "number" && (t.bpm as number) > 0)
     .map((t) => { const [measure = 0, num = 0, den = 4] = t.beat!; return { beat: (measure + (den > 0 ? num / den : 0)) * 4, bpm: t.bpm as number }; })
     .sort((a, b) => a.beat - b.beat);
@@ -399,7 +412,11 @@ export function parseSmChart(text: string): SimpleChart {
   const end = notesBody.indexOf(";"); if (end >= 0) notesBody = notesBody.slice(0, end);
   const parts = notesBody.split(":"); const rowsPart = parts.length >= 6 ? parts.slice(5).join(":") : parts[parts.length - 1] ?? "";
   // New exports put the difficulty name in the description slot; older files put it in the difficulty slot.
-  const version = (parts[1] ?? "").trim() || (parts[2] ?? "").trim() || "Normal";
+  // A15：description 为空时，用“难度类 + meter”消歧，避免同难度类的多个谱面重名。
+  const description = (parts[1] ?? "").trim();
+  const difficultyClass = (parts[2] ?? "").trim();
+  const meter = (parts[3] ?? "").trim();
+  const version = description || [difficultyClass, meter].filter(Boolean).join(" ") || "Normal";
   const measures = rowsPart.split(",").map((m) => m.split(/\r?\n/).map((r) => r.trim()).filter((r) => /^[0-9MNVKLF]+$/.test(r) && r.length > 0));
   let keys = 4; for (const m of measures) if (m.length) { keys = m[0].length; break; }
   const notes: SimpleNote[] = []; const open: (SimpleNote | null)[] = new Array(keys).fill(null);

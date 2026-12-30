@@ -3,7 +3,7 @@
  *  布局用两列 / 三列网格并放在可滚动的内嵌面板里；只读状态下输入框不可改，不写回 .osu。 */
 import type { ReactNode } from "react";
 import { Modal } from "../components/ui/Modal";
-import { NumberInput, TextInput } from "../components/ui/Controls";
+import { DraftNumberInput, TextInput } from "../components/ui/Controls";
 import { useT } from "../state/index";
 
 export type MapSettingsMeta = {
@@ -90,13 +90,13 @@ export function MapSettingsPanel({ open, inline, onClose, meta, diff, onMetaChan
               </div>
               <div className="ce-ms-grid ce-ms-grid-3 ce-ms-gap-top">
                 <FieldBox label={t("diffModal.od")}>
-                  <NumberInput min={0} max={10} step={0.1} value={draft.overallDifficulty} readOnly={!editable} onChange={(e) => onDiffChange?.({ overallDifficulty: Number(e.target.value) })} />
+                  <DraftNumberInput min={0} max={10} step={0.1} value={draft.overallDifficulty} readOnly={!editable} onValueChange={(v) => { if (v !== draft.overallDifficulty) onDiffChange?.({ overallDifficulty: v }); }} />
                 </FieldBox>
                 <FieldBox label={t("diffModal.hp")}>
-                  <NumberInput min={0} max={10} step={0.1} value={draft.hpDrainRate} readOnly={!editable} onChange={(e) => onDiffChange?.({ hpDrainRate: Number(e.target.value) })} />
+                  <DraftNumberInput min={0} max={10} step={0.1} value={draft.hpDrainRate} readOnly={!editable} onValueChange={(v) => { if (v !== draft.hpDrainRate) onDiffChange?.({ hpDrainRate: v }); }} />
                 </FieldBox>
                 <FieldBox label={t("diffModal.keys")}>
-                  <NumberInput min={1} max={18} step={1} value={draft.keyCount} readOnly={!editable || !onRemapKeys} title={t("diffModal.keysLocked")} onChange={(e) => { const v = Math.round(Number(e.target.value)); if (v >= 1 && v <= 18 && v !== draft.keyCount) onRemapKeys?.(v); }} />
+                  <DraftNumberInput min={1} max={18} step={1} value={draft.keyCount} readOnly={!editable || !onRemapKeys} title={t("diffModal.keysLocked")} onValueChange={(raw) => { const v = Math.round(raw); if (v >= 1 && v <= 18 && v !== draft.keyCount) onRemapKeys?.(v); }} />
                 </FieldBox>
               </div>
             </section>

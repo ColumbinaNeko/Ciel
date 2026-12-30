@@ -21,6 +21,8 @@ import { SideNav } from "../main/shell/SideNav";
 import MappingPage from "../main/mapping/MappingPage";
 import Inspector, { InspectorToggle, type InspectorMode } from "../main/inspector";
 import EditorShell from "../editor";
+import { StorageEscapeBanner } from "./StorageEscapeBanner";
+import { isStorageReadOnly } from "./storage";
 import { useRelay, type RelayInput } from "../editor/hooks/useRelay";
 import { isDesktop, loadChartFor, loadLibraryChart, loadLibraryInfo, pickLibraryFolder, scanLibrary, saveLibraryProject, type LibraryAssetWrite } from "./capabilities";
 import { hashLibraryRoot, migrateLegacyKeys, resolveWriteBackTarget, setKey, tagLibrarySets, tagLocalSets } from "./setIdentity";
@@ -60,6 +62,7 @@ function toTrack(set: SongSet, diff?: Diff): MediaTrack {
     coverUrl: diff?.bg ?? set.cover,
     rate: diff?.rate,
     previewTimeMs: diff?.previewTimeMs ?? undefined,
+    setKey: setKey(set),
   };
 }
 
@@ -126,6 +129,18 @@ async function readDroppedEntries(entries: DropEntry[], files: PickedFile[]): Pr
   for (const { entry, path } of entries) { await walk(entry, path); if (out.length >= MAX_DROP_FILES) break; }
   return out;
 }
+
+/** D8：App 只关心曲目身份 / 是否播放中 / 时长；用稳定的派生视图订阅，positionMs 等高频字段变化不再重渲整棵 App 树。 */
+type AppMediaView = { track: MediaTrack | null; playing: boolean; durationMs: number };
+let appMediaViewCache: AppMediaView | null = null;
+function appMediaView(): AppMediaView {
+  const s = media.getSnapshot();
+  const c = appMediaViewCache;
+  if (c && c.track === s.track && c.playing === s.playing && c.durationMs === s.durationMs) return c;
+  appMediaViewCache = { track: s.track, playing: s.playing, durationMs: s.durationMs };
+  return appMediaViewCache;
+}
+const subscribeAppMedia = (cb: () => void) => media.subscribe(cb);
 
 export default function App() {
   const appLang = useAppLanguage();
@@ -213,10 +228,7 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scan, sets, favs, playlists]);
 
-  /** 最近一次由 play() 发起的集合身份：track.id 本身不含来源，用它辅助判定正在播放的是同名集合中的哪一个。 */
-  const playKeyRef = useRef("");
   const play = (set: SongSet, diff?: Diff) => {
-    playKeyRef.current = setKey(set);
     setSelected({ folder: set.folder, diff, key: setKey(set) });
     // 播放队列 = 当前可见列表（顺序播放/列表循环按它走）；点歌不改列表顺序：已在队列里就原位播放，否则去重放队首。
     media.playFromQueue(toTrack(set, diff), { owner: "library", start: "start" });
@@ -510,7 +522,7 @@ export default function App() {
     clearKey: layout + "|" + showDiffs,
     orderKey: [view, sortKey, query, keyFilter, favOnly, hasBgOnly, hasAudioOnly, favs.size, visible.length, visible[0]?.folder ?? "", visible[visible.length - 1]?.folder ?? ""].join("|"),
   });
-  const mediaSnap = useSyncExternalStore((cb) => media.subscribe(cb), () => media.getSnapshot());
+  const mediaSnap = useSyncExternalStore(subscribeAppMedia, appMediaView);
   // 「最近播放」= 最近播放过的 50 个音频（按 audioKey 去重，存 localStorage），不是播放顺序队列。
   const recentRows = useMemo(() => {
     const out: { key: string; set: SongSet; diff?: Diff }[] = [];
@@ -536,7 +548,8 @@ export default function App() {
   const playingFile = playingSep >= 0 && trackId ? trackId.slice(playingSep + 2) : undefined;
   const playingSet = (() => {
     if (!playingFolder) return null;
-    const tracked = playKeyRef.current ? setByKey.get(playKeyRef.current) : undefined;
+    // D12：自动切歌（ended/next）后按 track 自带的 setKey 回查集合，不依赖 play() 时的旧键，也不先猜 byFolder。
+    const tracked = mediaSnap.track?.setKey ? setByKey.get(mediaSnap.track.setKey) : undefined;
     if (tracked && tracked.folder === playingFolder) {
       const d = playingFile ? tracked.diffs.find((x) => x.file === playingFile) : undefined;
       if ((!playingFile || d) && toTrack(tracked, d).id === trackId) return tracked;
@@ -941,6 +954,7 @@ export default function App() {
     return (
       <>
         <DesktopWindowGuard />
+        <StorageEscapeBanner />
         {settingsOpen && noticeView}
         <EditorShell
           onExit={() => { setSettingsOpen(false); setScene("library"); }}
@@ -952,22 +966,26 @@ export default function App() {
           settingsSlot={settingsOpen ? <SettingsPage embedded onBack={() => setSettingsOpen(false)} backLabel={tr("editor.backToEditor")} /> : null}
           relaySource={relaySource}
           relayChanged={relay.changed}
-          onSaveSet={async (saved, activeFile, writes, base) => {
+          onSaveSet={async (saved, activeFile, writes, base, editorSet) => {
+            // 存储处于只读（外部变更冲突/备份失败/损坏）时绝不写回或另存：保留编辑器修改并返回失败。
+            if (isStorageReadOnly()) return false;
+            // ?editor 直达/刷新时 activeSet 可能为 null：以编辑器实际使用的 suite 作为写回身份来源（C7）。
+            const savingSet = activeSet ?? editorSet ?? null;
             // 保存前核验目标：来源必须是 library、指纹等于当前曲库根、扫描结果里存在同一身份；
             // 否则（本地项目、来源不明、换过曲库根）不原地写回，改为另存本地副本。
             let currentLibraryId = libraryIdRef.current;
-            if (isDesktop() && activeSet) {
+            if (isDesktop() && savingSet) {
               try {
                 const info = await loadLibraryInfo();
                 const liveId = hashLibraryRoot(info.root ?? "");
                 if (liveId) currentLibraryId = liveId;
               } catch { /* 拿不到当前根时沿用最近扫描的指纹；仍不匹配就不写回 */ }
             }
-            const target = isDesktop() ? resolveWriteBackTarget(activeSet, currentLibraryId, remoteSetsRef.current) : null;
+            const target = isDesktop() ? resolveWriteBackTarget(savingSet, currentLibraryId, remoteSetsRef.current) : null;
             if (target) {
               const source = target;
               const targetKey = setKey(target);
-              const originalFiles = new Set((activeSet?.diffs ?? []).map((d) => d.file));
+              const originalFiles = new Set((savingSet?.diffs ?? []).map((d) => d.file));
               // 新建 Rate 文件不覆盖磁盘上已有文件：先探测同名是否已存在，撞名就换新名并同步 saved/activeFile/writes；
               // 后端 exclusive 校验再兜底一次（竞态下目标已存在则整批拒绝，编辑器保留草稿可重试）。
               const usedNames = new Set<string>();
@@ -1071,6 +1089,7 @@ export default function App() {
   return (
     <>
     <DesktopWindowGuard />
+    <StorageEscapeBanner />
     <div className="ciel-main" data-performance={cielSettings.performanceMode ? "on" : "off"}>
       <div className="cm-bg" aria-hidden="true" />
       {settingsOpen ? (

@@ -289,27 +289,76 @@ export function rateDifficultyName(baseName: string, rate: number, existing: rea
   return base + " (" + n + ")";
 }
 
-/** Rate 难度：同步缩放 [Events] 里的休息段/视频偏移与 [Editor] 的 Bookmarks（毫秒时间戳）。 */
+/** Rate 难度：同步缩放 [Events] 里的休息段/视频/Sample 时间、动画帧延迟、Sprite 命令时间与 [Editor] 的 Bookmarks（毫秒时间戳）。
+ *  4/5/6 数字别名（Sprite/Sample/Animation）与命名形式都处理；T 触发 / L 循环块内的命令时间是相对块起点的，不再缩放。 */
 export function scaleRateEventsAndBookmarks(sourceText: string, eol: string, rate: number): string {
   const safe = Number.isFinite(rate) && rate > 0 ? rate : 1;
   const lines = sourceText.split(/\r?\n/);
   let section = "";
+  let blockDepth = 0; // 当前 T 触发 / L 循环块所在的缩进宽度；更深缩进的命令时间为相对时间。
+  const scaled = (raw: string): string => {
+    const n = Number(raw);
+    return raw.trim() !== "" && Number.isFinite(n) ? String(Math.round(n / safe)) : raw;
+  };
   for (let i = 0; i < lines.length; i++) {
     const sec = lines[i].match(/^\s*\[([^\]]+)\]\s*$/);
-    if (sec) { section = sec[1].trim().toLowerCase(); continue; }
-    if (section === "events") {
-      const line = lines[i];
-      if (/^\s*2,/.test(line)) {
-        lines[i] = line.replace(/^(\s*2,)(-?[\d.]+),(-?[\d.]+)/, (_m, lead: string, a: string, b: string) => lead + Math.round(Number(a) / safe) + "," + Math.round(Number(b) / safe));
-      } else if (/^\s*(?:Video|1),/i.test(line)) {
-        lines[i] = line.replace(/^(\s*(?:Video|1),)(-?[\d.]+)(.*)$/i, (_m, lead: string, a: string, rest: string) => lead + Math.round(Number(a) / safe) + rest);
-      }
-    } else if (section === "editor") {
+    if (sec) { section = sec[1].trim().toLowerCase(); blockDepth = 0; continue; }
+    if (section === "editor") {
       lines[i] = lines[i].replace(/^(\s*Bookmarks\s*:\s*)(.*)$/i, (_m, lead: string, list: string) => lead + list.split(",").map((v) => {
         const n = Number(v.trim());
         return Number.isFinite(n) && v.trim() !== "" ? String(Math.round(n / safe)) : v.trim();
       }).join(","));
+      continue;
     }
+    if (section !== "events") continue;
+    const line = lines[i];
+    const leadMatch = line.match(/^[\t _]*/);
+    const lead = leadMatch ? leadMatch[0] : "";
+    const body = line.slice(lead.length);
+    if (body.trim() === "" || body.trim().startsWith("//")) continue;
+    const cols = body.split(",");
+    if (lead.length === 0) {
+      blockDepth = 0;
+      const type = (cols[0] ?? "").trim().toLowerCase();
+      if (type === "2" && cols.length >= 3) {
+        cols[1] = scaled(cols[1]);
+        cols[2] = scaled(cols[2]);
+        lines[i] = cols.join(",");
+      } else if ((type === "1" || type === "video") && cols.length >= 2) {
+        cols[1] = scaled(cols[1]);
+        lines[i] = cols.join(",");
+      } else if ((type === "5" || type === "sample") && cols.length >= 2) {
+        // Sample / 5：Sample,time,layer,"file",volume
+        cols[1] = scaled(cols[1]);
+        lines[i] = cols.join(",");
+      } else if ((type === "6" || type === "animation") && cols.length >= 8) {
+        // Animation / 6：...,FrameCount,FrameDelay,LoopType —— 帧延迟是动画内部时间，同步压缩。
+        cols[7] = scaled(cols[7]);
+        lines[i] = cols.join(",");
+      }
+      continue;
+    }
+    // 缩进的命令时间：仅缩放绝对时间命令；块内更深的命令（触发/循环内）保持相对时间。
+    if (lead.length <= blockDepth) blockDepth = 0;
+    const cmd = (cols[0] ?? "").trim().toUpperCase();
+    if (cmd === "T") {
+      // T,easing,start（触发块起点）
+      if (cols.length >= 3) cols[2] = scaled(cols[2]);
+      blockDepth = lead.length;
+      lines[i] = lead + cols.join(",");
+      continue;
+    }
+    if (cmd === "L") {
+      // L,easing,start,repeat（循环起点缩放，重复次数不变）
+      if (cols.length >= 3) cols[2] = scaled(cols[2]);
+      blockDepth = lead.length;
+      lines[i] = lead + cols.join(",");
+      continue;
+    }
+    if (blockDepth > 0 && lead.length > blockDepth) continue;
+    if (cols.length >= 3) cols[2] = scaled(cols[2]);
+    if (cols.length >= 4) cols[3] = scaled(cols[3]);
+    lines[i] = lead + cols.join(",");
   }
   return lines.join(eol);
 }

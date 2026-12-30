@@ -52,14 +52,18 @@ export function collectBackupEntries(prefix?: string): { key: string; value: str
 }
 
 /** 恢复一批 storage 条目：先快照旧值，写失败/回读不一致/落盘失败时全部回滚并等回滚落盘。 */
-export async function restoreStorageEntries(entries: readonly (readonly [string, string])[]): Promise<number> {
+export async function restoreStorageEntries(entries: readonly (readonly [string, string])[], removeKeys: readonly string[] = []): Promise<number> {
   if (!entries.length) throw new Error("empty backup");
+  // 只允许删除备份域内的 Ciel 键；与写入的键重叠时以写入为准。
+  const written = new Set(entries.map(([key]) => key));
+  const removed = [...new Set(removeKeys)].filter((key) => isCielStorageKey(key) && !written.has(key));
   if (isWebStorageEnabled() || isFileStorageEnabled()) {
-    if (!await commitEntries(entries.map(([k,v]) => [k,v]))) throw new Error("restore failed: storage flush");
+    if (!await commitEntries(entries.map(([k,v]) => [k,v]), removed)) throw new Error("restore failed: storage flush");
     return entries.length;
   }
   const previous = new Map<string, string | null>();
   for (const [key] of entries) previous.set(key, readStorage(key));
+  for (const key of removed) previous.set(key, readStorage(key));
   let rollbackDone = false;
   const rollback = async (): Promise<void> => {
     if (rollbackDone) return;
@@ -72,6 +76,10 @@ export async function restoreStorageEntries(entries: readonly (readonly [string,
   for (const [key, value] of entries) {
     if (!writeStorage(key, value)) { await rollback(); throw new Error("restore failed at " + key); }
     if (readStorage(key) !== value) { await rollback(); throw new Error("restore verify failed at " + key); }
+  }
+  for (const key of removed) {
+    removeStorage(key);
+    if (readStorage(key) !== null) { await rollback(); throw new Error("restore failed: could not remove " + key); }
   }
   let durable = false;
   try { durable = await flushStorage(); } catch { durable = false; }

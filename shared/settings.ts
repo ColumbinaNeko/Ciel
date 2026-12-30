@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { readStorage, writeStorage, removeStorage } from "../app/storage";
+import { batchStorage, readStorage, writeStorage, removeStorage } from "../app/storage";
 import { getAppLanguage } from "./language";
 import {
   DEFAULT_CIEL_SETTINGS,
@@ -151,17 +151,26 @@ export function updateCielSettings(patch: Partial<CielSettings>): CielSettings {
   return next;
 }
 
-/** 回到出厂设置，并清掉自选的曲库背景图。不会碰收藏、歌单和其它模块的数据。 */
-export function resetCielSettings(): CielSettings {
-  ensureLoaded();
+export type ResetCielSettingsResult = { ok: true; settings: CielSettings } | { ok: false; settings: CielSettings };
+
+/** 回到出厂设置，并清掉自选的曲库背景图。不会碰收藏、歌单和其它模块的数据。
+ * 事务失败（只读/冲突、Web 发布失败或 legacy localStorage 写入失败）时不改内存设置，调用方据此提示。 */
+export function resetCielSettings(): ResetCielSettingsResult {
+  const previous = ensureLoaded();
   // 恢复出厂偏好，但界面语言以 app/i18n 当前语言为准，不跟着回退成中文。
-  current = normalizeCielSettings({ ...normalizeCielSettings(null), language: getAppLanguage() });
-  removeStorage(CIEL_SETTINGS_KEY);
-  removeStorage(CIEL_LIBRARY_BACKGROUND_KEY);
+  const reset = normalizeCielSettings({ ...normalizeCielSettings(null), language: getAppLanguage() });
+  // B11：设置与背景两键在同一次批量事务里删除（Web 只发布一代 manifest）。
+  const ok = batchStorage(() => {
+    const settingsRemoved = removeStorage(CIEL_SETTINGS_KEY);
+    const backgroundRemoved = removeStorage(CIEL_LIBRARY_BACKGROUND_KEY);
+    return settingsRemoved && backgroundRemoved;
+  });
+  if (!ok) return { ok: false, settings: previous };
+  current = reset;
   background = null;
   applyEffects();
   emit();
-  return current;
+  return { ok: true, settings: reset };
 }
 
 /** React 绑定：返回实时设置对象；setter 用 updateCielSettings。 */

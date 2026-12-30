@@ -580,6 +580,7 @@ export const en: Record<string, string> = {
   "shell.saveIndexFailed": "Save failed — chart file or library index not written",
   "shell.designReadFailed": "Failed to read the selected design asset, please retry or choose another file.",
   "shell.saveFailedFiles": "Save failed — could not write: {files}",
+  "shell.rateDraftCleanupFailed": "Save completed, but the Rate draft cleanup could not be written. The saved project is intact; the draft is de-duplicated by identity on next load.",
   "shell.saved": "Saved to local library",
   // ---- chart check (parse-time issues) ----
   "chartCheck.empty.title": "No notes",

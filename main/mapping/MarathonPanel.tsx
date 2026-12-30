@@ -1,5 +1,5 @@
 /** 马拉松：选择 .osu（可多选，一次一个也行），音频/封面自动从曲库按内容匹配；左侧只列曲目，不改难度名。 */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { SongSet } from "../../app/contracts/model";
 import { loadChartFor } from "../../app/capabilities";
 import { useAppLanguage, translateApp, type AppMessageKey } from "../../app/i18n";
@@ -10,7 +10,7 @@ export type MarathonMeta = { title: string; artist: string; creator: string; tag
 const field = (text: string, key: string) => (text.match(new RegExp("^" + key + "\\s*:\\s*(.*)$", "m"))?.[1] ?? "").trim();
 const normalize = (s: string) => s.replace(/\r\n/g, "\n").trim();
 
-export function MarathonPanel({ sets = [], onCreate }: { sets?: readonly SongSet[]; onCreate?: (entries: MarathonEntry[], gapMs: number, meta: MarathonMeta) => void | Promise<void> }) {
+export function MarathonPanel({ sets = [], onCreate }: { sets?: readonly SongSet[]; onCreate?: (entries: MarathonEntry[], gapMs: number, meta: MarathonMeta, signal?: AbortSignal) => void | Promise<void> }) {
   const lang = useAppLanguage();
   const tr = (key: AppMessageKey, params?: Record<string, string | number>) => translateApp(lang, key, params);
   const [items, setItems] = useState<MarathonEntry[]>([]);
@@ -23,6 +23,7 @@ export function MarathonPanel({ sets = [], onCreate }: { sets?: readonly SongSet
   const [diffName, setDiffName] = useState("Marathon");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   const findResources = async (text: string): Promise<{ audioUrl?: string; coverUrl?: string }> => {
     const target = normalize(text);
@@ -56,9 +57,13 @@ export function MarathonPanel({ sets = [], onCreate }: { sets?: readonly SongSet
 
   const submit = async () => {
     if (items.length < 2 || busy) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
-    try { await onCreate?.(items, Math.max(0, Math.min(30, gapSec)) * 1000, { title: title.trim(), artist: artist.trim() || "Various Artists", creator: creator.trim(), tags: tags.trim(), beatmapSetId: beatmapSetId.trim() || "-1", diffName: diffName.trim() || "Marathon" }); } finally { setBusy(false); }
+    try { await onCreate?.(items, Math.max(0, Math.min(30, gapSec)) * 1000, { title: title.trim(), artist: artist.trim() || "Various Artists", creator: creator.trim(), tags: tags.trim(), beatmapSetId: beatmapSetId.trim() || "-1", diffName: diffName.trim() || "Marathon" }, controller.signal); }
+    finally { if (abortRef.current === controller) abortRef.current = null; setBusy(false); }
   };
+  const cancel = () => { abortRef.current?.abort(); };
 
   return (
     <div className="cmp-grid">
@@ -98,6 +103,7 @@ export function MarathonPanel({ sets = [], onCreate }: { sets?: readonly SongSet
           <label className="cmp-label"><span>{tr("marathon.diffName")}</span><input className="cmp-input" value={diffName} onChange={(e) => setDiffName(e.target.value)} /></label>
           <label className="cmp-label"><span>{tr("mapping.gapLabel")}（{tr("mapping.gapUnit")}）</span><input className="cmp-input" type="number" min={0} max={30} step={0.5} value={gapSec} onChange={(e) => setGapSec(Number(e.target.value))} /></label>
           <button type="button" className="cmp-submit" disabled={busy || items.length < 2} onClick={() => { void submit(); }}>{busy ? tr("merge.working") : tr("mapping.createMarathon")}</button>
+          {busy && <button type="button" className="cmp-btn" onClick={cancel}>{tr("common.cancel")}</button>}
         </div>
       </section>
     </div>

@@ -2,7 +2,7 @@
   "name": "ciel",
   "private": true,
   "packageManager": "npm@12.0.2",
-  "version": "1.0.0-alpha.4",
+  "version": "1.0.0-alpha.5",
   "license": "MIT",
   "author": "ColumbinaNeko (https://github.com/ColumbinaNeko)",
   "repository": {

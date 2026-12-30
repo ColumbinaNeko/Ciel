@@ -9,19 +9,13 @@ import type { MoveDragState } from "./editorTypes";
 
 /** 指针被系统取消后应执行的动作。 */
 export type PointerCancelAction =
-  /** 鼠标丢了正在捕获的框选：只结束框选。 */
-  | "end-box-select"
-  /** 什么都不用做（鼠标并没有捕获框选）。 */
-  | "ignore"
+  /** 鼠标手势被系统取消：结束移动/拉伸/放置/框选并复位捕获标记（E5）。 */
+  | "end-gesture"
   /** 手指或笔：结束所有进行中的触摸手势。 */
   | "end-touch";
 
-export function pointerCancelAction(
-  pointerType: string,
-  boxSelectCaptured: boolean,
-): PointerCancelAction {
-  if (pointerType !== "mouse") return "end-touch";
-  return boxSelectCaptured ? "end-box-select" : "ignore";
+export function pointerCancelAction(pointerType: string): PointerCancelAction {
+  return pointerType === "mouse" ? "end-gesture" : "end-touch";
 }
 
 /**

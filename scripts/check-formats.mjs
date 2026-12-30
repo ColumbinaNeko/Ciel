@@ -187,6 +187,23 @@ const quaMulti = m.chartToQua(quaMultiChart);
 ok(/Bpm: 240/.test(quaMulti) && /Multiplier: 0\.5/.test(quaMulti) && /StartTime: 2000/.test(quaMulti), "qua export writes every BPM change and SV");
 const quaMultiBack = m.parseQuaChart(quaMulti);
 ok(quaMultiBack.timings?.length === 2 && quaMultiBack.timings[1].time === 2000 && quaMultiBack.bpm === 120 && quaMultiBack.svs?.length === 2 && quaMultiBack.svs[1].sv === 2, "qua import keeps BPM changes, first-timing offset and SVs");
+// ---- A15: SM 难度名读取 description，空 description 用 difficulty class + meter 消歧 ----
+const smMeterDup = ["#TITLE:Meter;", "#ARTIST:A;", "#CREDIT:C;", "#BPMS:0=120;", "#NOTES:", "     dance-single:", "     :", "     Hard:", "     8:", "     0,0,0,0,0:", "1000", "0000", "0000", "0000", ";", "#NOTES:", "     dance-single:", "     :", "     Hard:", "     12:", "     0,0,0,0,0:", "1000", "0000", "0000", "0000", ";"].join("\n");
+const smMeterCharts = m.parseSmCharts(smMeterDup);
+ok(smMeterCharts.length === 2 && smMeterCharts[0].version === "Hard 8" && smMeterCharts[1].version === "Hard 12" && smMeterCharts[0].version !== smMeterCharts[1].version, "A15: empty SM description falls back to difficulty class + meter so same-class difficulties stay distinct");
+ok(m.parseSmChart(sm).version === "Hard", "A15: SM description (difficulty name) still wins over class and meter when present");
+// ---- A17: mergeImportedSets 大小写不敏感去重 ----
+const mergePrev = [{ folder: "PackA", title: "T", artist: "A", creator: "C", cover: null, audio: null, updated: 1, diffs: [{ file: "Map.osu", name: "Hard", keys: 4, od: 8, hp: 8 }] }];
+const mergeInc = [{ folder: "packa", title: "T", artist: "A", creator: "C", cover: null, audio: null, updated: 2, diffs: [{ file: "map.osu", name: "Hard", keys: 4, od: 8, hp: 8 }, { file: "NEW.OSU", name: "Insane", keys: 4, od: 8, hp: 8 }] }];
+const mergedCase = im.mergeImportedSets(mergePrev, mergeInc, [{ folder: "packa", file: "NEW.OSU", text: "new-content" }]);
+ok(mergedCase.addedSets === 0 && mergedCase.addedDiffs === 1 && mergedCase.duplicateDiffs === 1 && mergedCase.sets.length === 1 && mergedCase.sets[0].diffs.length === 2 && mergedCase.sets[0].diffs[0].file === "Map.osu" && mergedCase.sets[0].diffs[1].file === "NEW.OSU" && mergedCase.writes.length === 1 && mergedCase.writes[0].folder === "PackA" && mergedCase.writes[0].text === "new-content", "A17: mergeImportedSets matches folders and difficulty files case-insensitively");
+// ---- A19: Malody 校验 mode 与键数上限 ----
+let malodyModeRejected = false;
+try { m.parseMalodyChart(JSON.stringify({ meta: { mode: 1, mode_ext: { column: 4 }, song: { title: "X" } }, time: [], note: [] })); } catch { malodyModeRejected = true; }
+ok(malodyModeRejected, "A19: malody parser rejects non-key modes (meta.mode !== 0)");
+const malodyHuge = m.parseMalodyChart(JSON.stringify({ meta: { mode: 0, mode_ext: { column: 999 }, version: "X", song: { title: "X" } }, time: [{ beat: [0, 0, 4], bpm: 120 }], note: [{ beat: [0, 0, 4], column: 500 }] }));
+ok(malodyHuge.keys === 18 && malodyHuge.notes.every((n) => n.column >= 0 && n.column <= 17), "A19: malody column count is capped at 18 keys and note columns stay in range");
+ok(m.parseMalodyChart(mcMulti).notes.length === 3, "A19: legacy malody files without meta.mode still parse");
 rmSync(dir, { recursive: true, force: true });
 console.log(`check:formats ${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

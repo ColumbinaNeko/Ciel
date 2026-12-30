@@ -35,7 +35,23 @@ let webManifest: WebManifest | null = null;
 let webGenerationSeq = 0;
 const PREVIOUS = "ciel_data.txn.previous";
 let blocked = "";
+/** B10：是否处于“另一个 Ciel 实例更新了磁盘数据”导致的暂停写入状态（与损坏/不可用等其他 blocked 区分）。 */
+let conflict = false;
+const storageChangeListeners = new Set<() => void>();
 export const storageWarning = () => blocked || desktopWriteError;
+
+/** 订阅存储冲突/只读状态变化（界面逃生条用）；返回取消订阅函数。 */
+export function subscribeStorageChange(listener: () => void): () => void {
+  storageChangeListeners.add(listener);
+  return () => { storageChangeListeners.delete(listener); };
+}
+function notifyStorageChange(): void {
+  for (const listener of [...storageChangeListeners]) { try { listener(); } catch { /* ignore listener errors */ } }
+}
+/** 桌面外部变更冲突（stale generation）后进入暂停写入；界面据此显示“导出内存 / 重新载入 / 放弃”逃生条。 */
+export function hasStorageConflict(): boolean { return conflict; }
+/** 当前是否处于只读（暂停写入）状态：损坏/备份失败/外部变更冲突都会置位。写回曲库前据此拦截，不绕过 blocked。 */
+export function isStorageReadOnly(): boolean { return !!blocked; }
 const damaged = "存储数据不完整，已暂停写入。请先备份数据并检查存储目录。";
 /** 桌面 store 的乐观并发 token（manifest generation）；保存成功后更新，发现磁盘被别的实例更新时暂停写入。 */
 let desktopGeneration: string | null = null;
@@ -182,6 +198,12 @@ function persistWebFiles(): boolean {
   } catch { return false; }
 }
 
+/** 真实浏览器配额错误（DOMException QuotaExceededError / 老 Firefox NS_ERROR_DOM_QUOTA_REACHED）。 */
+function isQuotaFailure(error: unknown): boolean {
+  const e = error as { name?: string; code?: number } | null;
+  return !!e && (e.name === "QuotaExceededError" || e.name === "NS_ERROR_DOM_QUOTA_REACHED" || e.code === 22 || e.code === 1014);
+}
+
 function publishWebFiles(): boolean {
   if (!storageAvailable()) return false;
   let files: Record<string, string>;
@@ -203,22 +225,74 @@ function publishWebFiles(): boolean {
   const newKeys: Record<string, string> = { ...existingKeys };
   const written: string[] = [];
   const manifest: WebManifest = { version: 1, generation: gen, files: newKeys };
-  try {
+  /** 配额临界时腾位删掉的值；若整次提交仍失败则尽量恢复，保证 localStorage 回到调用前。 */
+  const evicted = new Map<string, string>();
+  const evict = (key: string): void => {
+    if (evicted.has(key)) return;
+    try {
+      const value = localStorage.getItem(key);
+      if (value === null) return;
+      localStorage.removeItem(key);
+      evicted.set(key, value);
+    } catch { /* ignore */ }
+  };
+  const freeSpace = (level: number): void => {
+    const keep = new Set(Object.values(existingKeys));
+    try {
+      if (level >= 1) {
+        // 先腾“前前代”的退休 key：它们不属于当前 manifest，失败回滚也不需要。
+        for (const key of Object.values(retired?.files ?? {})) {
+          if (key.startsWith(WEB_TXN_PREFIX) && !keep.has(key)) evict(key);
+        }
+        // 历史失败提交残留、当前 manifest 不再引用的代际 key。
+        const stale: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key?.startsWith(WEB_TXN_PREFIX) && !keep.has(key)) stale.push(key);
+        }
+        for (const key of stale) evict(key);
+      }
+      if (level >= 2) {
+        // 仍不够：连 PREVIOUS 后备快照一起腾出（当前 manifest 与其代际 key 完整，数据不丢）。
+        if (retired) for (const key of Object.values(retired.files)) if (key.startsWith(WEB_TXN_PREFIX) && !keep.has(key)) evict(key);
+        evict(PREVIOUS);
+      }
+    } catch { /* ignore */ }
+  };
+  const writeAll = (): void => {
     for (const change of changes) {
       const key = WEB_TXN_PREFIX + gen + "/" + change.path;
-      localStorage.setItem(key, change.content);
-      written.push(key);
+      if (localStorage.getItem(key) !== change.content) localStorage.setItem(key, change.content);
+      if (!written.includes(key)) written.push(key);
       newKeys[change.path] = key;
     }
-    if (webManifest) localStorage.setItem(PREVIOUS, JSON.stringify(webManifest));
+    if (webManifest) {
+      const previousManifest = JSON.stringify(webManifest);
+      if (localStorage.getItem(PREVIOUS) !== previousManifest) localStorage.setItem(PREVIOUS, previousManifest);
+    }
     localStorage.setItem(WEB_TXN_MANIFEST, JSON.stringify(manifest));
-  } catch (error) {
+  };
+  let committed = false;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3 && !committed; attempt++) {
+    try {
+      writeAll();
+      committed = true;
+    } catch (error) {
+      lastError = error;
+      if (!isQuotaFailure(error) || attempt === 2) break;
+      // B12：配额临界先腾旧代/退休 key（第二次再腾 PREVIOUS 后备），再重试写当前新代。
+      freeSpace(attempt + 1);
+    }
+  }
+  if (!committed) {
     for (const key of written) { try { localStorage.removeItem(key); } catch { /* ignore */ } }
     try {
       if (previousRaw === null) localStorage.removeItem(PREVIOUS);
       else localStorage.setItem(PREVIOUS, previousRaw);
     } catch { /* current manifest is still intact */ }
-    console.warn("[ciel] web storage save failed", error);
+    for (const [key, value] of evicted) { try { localStorage.setItem(key, value); } catch { /* best effort */ } }
+    console.warn("[ciel] web storage save failed", lastError);
     return false;
   }
   // 已提交：尽力清理不再被 manifest 引用的旧版本 key 与旧平铺文件（清理失败不影响正确性）。
@@ -281,6 +355,8 @@ export async function initDesktopStorage(): Promise<void> {
   const files = isRecord(loaded) ? stringRecord(loaded.files) : {};
   const legacyRaw = isRecord(loaded) && typeof loaded.legacy === "string" ? loaded.legacy : null;
   desktopGeneration = isRecord(loaded) && typeof loaded.generation === "string" ? loaded.generation : null;
+  // G2：升级前备份失败时 Rust 仍返回已读数据并带 backupError；进入只读模式（仍可读取/导出），不中止启动。
+  const backupError = isRecord(loaded) && typeof loaded.backupError === "string" ? loaded.backupError : "";
   if (files["meta.json"]) {
     let meta: { schemaVersion?: unknown } | null = null;
     try { meta = JSON.parse(files["meta.json"]); } catch { meta = null; }
@@ -288,6 +364,7 @@ export async function initDesktopStorage(): Promise<void> {
     if (meta && meta.schemaVersion !== STORE_SCHEMA_VERSION) throw new Error("store-format:meta.json");
   }
   if (Object.keys(files).length && !validFiles(files)) blocked = damaged;
+  if (backupError && !blocked) blocked = "升级前备份写入失败，已进入只读模式。请检查数据目录的磁盘空间与写入权限，可先在设置里导出备份，修复后重启。";
   let entries: StorageEntryMap | null = null;
   let needsFlush = false;
   if (Object.keys(files).length > 0) entries = parseStorageFiles(files);
@@ -345,7 +422,9 @@ async function writeDesktopSnapshots(): Promise<boolean> {
       const message = String(error);
       if (message.includes("store-external-change")) {
         // Another Ciel instance updated the store after we loaded it; never overwrite its data.
-        blocked = "另一个 Ciel 实例已更新了数据，已暂停写入以避免覆盖。请重启 Ciel。";
+        blocked = "另一个 Ciel 实例已更新了数据，已暂停写入以避免覆盖。可导出当前内存数据，或重新载入磁盘数据。";
+        conflict = true;
+        notifyStorageChange();
         console.warn("[ciel] desktop store conflict", error);
         return false;
       }
@@ -384,14 +463,144 @@ export async function flushStorage(): Promise<boolean> {
   return true;
 }
 
+/** B10：外部变更冲突后的逃生口——重新读取磁盘数据替换内存并恢复可写；调用方随后刷新界面。成功返回 true。
+ *  不覆盖磁盘；失败时保持只读与内存数据，可先导出备份再重试。 */
+export async function reloadDesktopStorage(): Promise<boolean> {
+  if (!fileMode) return false;
+  const host = tauriHost();
+  if (!host?.invoke) return false;
+  try {
+    const loaded: unknown = await host.invoke("ciel_store_load");
+    if (!isRecord(loaded)) return false;
+    // 重载时磁盘版本仍备份失败：必须保留只读保护，不能清掉 blocked 放行写入（复审建议）。
+    if (typeof loaded.backupError === "string" && loaded.backupError) return false;
+    const files = stringRecord(loaded.files);
+    if (!Object.keys(files).length || !validFiles(files)) return false;
+    const entries = parseStorageFiles(files);
+    desktopGeneration = isRecord(loaded) && typeof loaded.generation === "string" ? loaded.generation : null;
+    store = new Map(Object.entries(entries));
+    if (flushTimer !== null) { clearTimeout(flushTimer); flushTimer = null; }
+    if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
+    dirty = false;
+    changeVersion += 1;
+    desktopWriteError = "";
+    blocked = "";
+    conflict = false;
+    notifyStorageChange();
+    return true;
+  } catch { return false; }
+}
+
 export function readStorage(key: string): string | null {
   if (fileMode || webMode) return store.get(key) ?? null;
   if (!storageAvailable()) return null;
   try { return localStorage.getItem(key); } catch { return null; }
 }
 
+/* ---- B11：同步批量事务：把多键 writeStorage/removeStorage 合并为一次持久化发布，失败整批回滚 ---- */
+let batchDepth = 0;
+let batchPrevious: Map<string, string | undefined> | null = null;
+let batchTouched: string[] = [];
+/** 旧 localStorage 模式（未进入 fileMode/webMode）的批量事务直接操作 localStorage，失败时按快照回滚。 */
+let legacyBatch = false;
+let legacyBatchFailed = false;
+
+function legacyRead(key: string): string | undefined {
+  if (!storageAvailable()) return undefined;
+  try { const value = localStorage.getItem(key); return value === null ? undefined : value; } catch { return undefined; }
+}
+
+function rememberForBatch(key: string): void {
+  if (batchDepth === 0 || !batchPrevious || batchPrevious.has(key)) return;
+  batchPrevious.set(key, legacyBatch ? legacyRead(key) : store.get(key));
+  batchTouched.push(key);
+}
+
+function rollbackBatch(): void {
+  if (!batchPrevious) return;
+  for (let i = batchTouched.length - 1; i >= 0; i--) {
+    const key = batchTouched[i];
+    const previous = batchPrevious.get(key);
+    if (legacyBatch) {
+      try {
+        if (previous === undefined) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch { /* best effort */ }
+    } else if (previous === undefined) store.delete(key); else store.set(key, previous);
+  }
+  batchPrevious = null;
+  batchTouched = [];
+}
+
+/**
+ * B11：把一组同步存储改动合并成一次提交。mutator 里照常调用 writeStorage/removeStorage：
+ * - Web：整批只 publishWebFiles 一次（一代 manifest），多键变更原子生效或整批回滚；
+ * - 桌面/仅内存：整批只 scheduleFlush 一次；
+ * - mutator 返回 false 或抛错、持久化失败时，内存条目全部恢复为调用前的值并返回 false。
+ * 嵌套调用会并入外层批次。
+ */
+export function batchStorage(mutate: () => boolean | void): boolean {
+  if (batchDepth > 0) {
+    batchDepth += 1;
+    try { return mutate() !== false; } finally { batchDepth -= 1; }
+  }
+  if (blocked) return false;
+  if (!fileMode && !webMode) {
+    // 旧 localStorage 模式：readStorage/writeStorage 都直达 localStorage，不能假借内存 store 批量提交。
+    if (!storageAvailable()) return false;
+    batchDepth = 1;
+    legacyBatch = true;
+    legacyBatchFailed = false;
+    batchPrevious = new Map();
+    batchTouched = [];
+    try {
+      const result = mutate();
+      if (result === false || legacyBatchFailed) { rollbackBatch(); return false; }
+      return true;
+    } catch {
+      rollbackBatch();
+      return false;
+    } finally {
+      batchDepth = 0;
+      legacyBatch = false;
+      legacyBatchFailed = false;
+      batchPrevious = null;
+      batchTouched = [];
+    }
+  }
+  batchDepth = 1;
+  batchPrevious = new Map();
+  batchTouched = [];
+  try {
+    if (mutate() === false) { rollbackBatch(); return false; }
+    let ok = true;
+    if (fileMode) scheduleFlush();
+    else if (webMode) {
+      try { ok = persistWebFiles(); } catch { ok = false; }
+    }
+    if (!ok) rollbackBatch();
+    return ok;
+  } catch {
+    rollbackBatch();
+    return false;
+  } finally {
+    batchDepth = 0;
+    batchPrevious = null;
+    batchTouched = [];
+  }
+}
+
 export function writeStorage(key: string, value: string): boolean {
   if (blocked) return false;
+  if (batchDepth > 0) {
+    rememberForBatch(key);
+    if (legacyBatch) {
+      if (!storageAvailable()) { legacyBatchFailed = true; return false; }
+      try { localStorage.setItem(key, value); return true; } catch { legacyBatchFailed = true; return false; }
+    }
+    store.set(key, value);
+    return true;
+  }
   if (fileMode) { store.set(key, value); scheduleFlush(); return true; }
   if (webMode) {
     const previous = store.get(key);
@@ -404,19 +613,28 @@ export function writeStorage(key: string, value: string): boolean {
   try { localStorage.setItem(key, value); return true; } catch { return false; }
 }
 
-export function removeStorage(key: string): void {
-  if (blocked) return;
-  if (fileMode) { if (store.delete(key)) scheduleFlush(); return; }
+export function removeStorage(key: string): boolean {
+  if (blocked) return false;
+  if (batchDepth > 0) {
+    rememberForBatch(key);
+    if (legacyBatch) {
+      if (!storageAvailable()) { legacyBatchFailed = true; return false; }
+      try { localStorage.removeItem(key); return true; } catch { legacyBatchFailed = true; return false; }
+    }
+    store.delete(key);
+    return true;
+  }
+  if (fileMode) { if (store.delete(key)) scheduleFlush(); return true; }
   if (webMode) {
     const previous = store.get(key);
-    if (previous === undefined) return;
+    if (previous === undefined) return true;
     store.delete(key);
-    if (persistWebFiles()) return;
+    if (persistWebFiles()) return true;
     if (previous !== undefined) store.set(key, previous);
-    return;
+    return false;
   }
-  if (!storageAvailable()) return;
-  try { localStorage.removeItem(key); } catch { /* ignore */ }
+  if (!storageAvailable()) return false;
+  try { localStorage.removeItem(key); return true; } catch { return false; }
 }
 
 export function readJSON<T>(key: string, fallback: T): T {
@@ -447,13 +665,19 @@ export function listStorageEntries(): { key: string; value: string }[] {
 
 // Publish project bodies and index in one snapshot. Refuse overlapping transactions.
 let committing = false;
-export async function commitEntries(entries: [string,string][]): Promise<boolean> {
+export async function commitEntries(entries: [string,string][], removeKeys: readonly string[] = []): Promise<boolean> {
   if (blocked || committing || (!fileMode && !webMode)) return false;
   committing = true;
-  const previous = entries.map(([key]) => [key, store.get(key)] as const);
+  const written = new Set(entries.map(([key]) => key));
+  const removed = [...new Set(removeKeys)].filter((key) => !written.has(key));
+  const previous = [
+    ...entries.map(([key]) => [key, store.get(key)] as const),
+    ...removed.map((key) => [key, store.get(key)] as const),
+  ];
   let ok = false;
   try {
     for (const [key,value] of entries) store.set(key,value);
+    for (const key of removed) store.delete(key);
     const files = serializeStorageFiles(entriesObject());
     if (!validFiles(files)) return false;
     if (entries.some(([key]) => key === STORAGE_KEYS.localCharts || key === STORAGE_KEYS.localProjects)) {

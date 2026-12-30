@@ -583,6 +583,7 @@ export const zh: Record<string, string> = {
   "shell.saveIndexFailed": "保存失败：谱面或曲库索引未写入",
   "shell.designReadFailed": "读取所选设计资源失败，请重试或换一个文件。",
   "shell.saveFailedFiles": "保存失败，以下文件未写入：{files}",
+  "shell.rateDraftCleanupFailed": "保存已完成，但 Rate 草稿清理的写入失败；已保存的项目不受影响，草稿会在下次载入时按身份自动去重。",
   "shell.saved": "已保存到本地曲库",
   // ---- chart check (parse-time issues) ----
   "chartCheck.empty.title": "没有音符",

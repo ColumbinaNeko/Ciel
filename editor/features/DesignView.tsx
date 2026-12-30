@@ -18,6 +18,8 @@ type Props = {
   onExportBackground?: () => void;
   storyboardState: ReturnType<typeof import("../storyboard/useStoryboard").useStoryboard>;
   storyboardTime: () => number;
+  /** 只有播放中才持续逐帧推进故事板；暂停/空闲按需重绘（E8）。 */
+  playing?: boolean;
   videoEnabled: boolean;
   onVideoEnabled: (enabled: boolean) => void;
   video: FileView;
@@ -44,35 +46,46 @@ function UploadButton({ label, accept, onFile }: { label: string; accept: string
 }
 
 /** In-app design view: background image and video beside a live preview. */
-export function DesignView({ onClose: _onClose, audio, onAudioFile, onRevertAudio, canRevertAudio = false, dimBackground = 0, backgroundBlur = 0, background, onBackgroundFile, onClearBackground, onRevertBackground, canRevertBackground = false, onExportBackground, storyboardState, storyboardTime, videoEnabled, onVideoEnabled, video, videoElement, videoFailed, originalVideo, videoOffsetMs, onVideoFile, onClearVideo, onRevertVideo, canRevertVideo = false, onVideoOffsetMs }: Props) {
+export function DesignView({ onClose: _onClose, audio, onAudioFile, onRevertAudio, canRevertAudio = false, dimBackground = 0, backgroundBlur = 0, background, onBackgroundFile, onClearBackground, onRevertBackground, canRevertBackground = false, onExportBackground, storyboardState, storyboardTime, playing = false, videoEnabled, onVideoEnabled, video, videoElement, videoFailed, originalVideo, videoOffsetMs, onVideoFile, onClearVideo, onRevertVideo, canRevertVideo = false, onVideoOffsetMs }: Props) {
   const t = useT();
   const [panelOpen, setPanelOpen] = useState(true);
   const boardCanvas = useRef<HTMLCanvasElement>(null);
   const clock = useRef(storyboardTime);
   clock.current = storyboardTime;
   const { scene, count, enabled, setEnabled, partial } = storyboardState;
+  /** 让任意一次 React 提交都能按需请求一帧；不排永久轮询（E8）。 */
+  const paintRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     const canvas = boardCanvas.current;
     const ctx = canvas?.getContext("2d");
     if (!scene || !canvas || !ctx) return;
-    let frame = 0, last = NaN;
-    const unsubscribe = scene.subscribe(() => { last = NaN; });
+    let frame = 0, last = NaN, dirty = true;
     const paint = () => {
+      frame = 0;
       const time = clock.current();
       const width = Math.round(canvas.clientWidth * devicePixelRatio);
       const height = Math.round(canvas.clientHeight * devicePixelRatio);
-      if (last !== time || width !== canvas.width || height !== canvas.height) {
-        if (width !== canvas.width) canvas.width = width;
-        if (height !== canvas.height) canvas.height = height;
-        last = time;
-        ctx.clearRect(0, 0, width, height);
-        scene.draw(ctx, time, width, height);
-      }
-      frame = requestAnimationFrame(paint);
+      if (!dirty && last === time && width === canvas.width && height === canvas.height) return;
+      dirty = false;
+      if (width !== canvas.width) canvas.width = width;
+      if (height !== canvas.height) canvas.height = height;
+      last = time;
+      ctx.clearRect(0, 0, width, height);
+      scene.draw(ctx, time, width, height);
     };
-    paint();
-    return () => { cancelAnimationFrame(frame); unsubscribe(); };
-  }, [scene]);
+    const tick = () => {
+      paint();
+      // 只有播放中才继续逐帧推进故事板；暂停/空闲画完这一帧就停。
+      if (playing) frame = requestAnimationFrame(tick);
+    };
+    const requestPaint = () => { if (!frame) frame = requestAnimationFrame(tick); };
+    const unsubscribe = scene.subscribe(() => { dirty = true; requestPaint(); });
+    paintRef.current = requestPaint;
+    requestPaint();
+    return () => { paintRef.current = null; cancelAnimationFrame(frame); unsubscribe(); };
+  }, [scene, playing]);
+  // 任意 prop/state 提交（时间、背景、尺寸、播放状态）后按需补画一帧；没有变化就不排帧。
+  useEffect(() => { paintRef.current?.(); });
   const stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!stage.current || !videoElement) return;

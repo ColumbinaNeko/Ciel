@@ -579,9 +579,17 @@ fn spawn_scan(root: PathBuf, cache_path: PathBuf, refresh: bool, cancel: Arc<Ato
 
 /* ------------------------------ Tauri 命令 ------------------------------ */
 
+/// B6/B8/B9：阻塞 IO 已移出主线程；耗时明显时在 stderr 记录一条（>=50ms 才记，避免刷屏）。
+fn log_blocking_elapsed(label: &str, started: std::time::Instant) {
+    let elapsed = started.elapsed();
+    if elapsed.as_millis() >= 50 {
+        eprintln!("[ciel] {label} blocked background thread for {} ms", elapsed.as_millis());
+    }
+}
+
 /// 读取曲库。`root` 省略时使用启动时解析的默认目录；显式传入时校验目录存在并更新当前曲库。
 #[tauri::command]
-fn ciel_load_library(root: Option<String>, state: State<'_, LibraryState>) -> Result<Vec<SongSet>, String> {
+async fn ciel_load_library(root: Option<String>, state: State<'_, LibraryState>) -> Result<Vec<SongSet>, String> {
     let chosen = match root {
         Some(raw) if !raw.trim().is_empty() => {
             let dir = absolutize(PathBuf::from(raw.trim()));
@@ -598,7 +606,15 @@ fn ciel_load_library(root: Option<String>, state: State<'_, LibraryState>) -> Re
             .map(|guard| guard.clone())
             .map_err(|_| "state-unavailable".to_string())?,
     };
-    scan_library(&chosen)
+    // B6：曲库扫描读盘放到阻塞线程池，命令本身立即让出主线程。
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let result = scan_library(&chosen);
+        log_blocking_elapsed("ciel_load_library", started);
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// 开始增量扫描：立即返回 scanId，真正扫描由后台线程按批完成。
@@ -700,11 +716,14 @@ struct StoreLocation {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct StoreLoad {
     files: BTreeMap<String, String>,
     legacy: Option<String>,
     /// 本次读取到的 manifest generation（空串表示无 manifest/平铺旧布局），保存时作为乐观并发 token 回传。
     generation: String,
+    /// 升级前备份失败时仍返回已读数据并带上错误，让前端进入只读模式而不是中止启动（G2）。
+    backup_error: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -991,6 +1010,8 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
         let file_type = entry.file_type().map_err(|e| e.to_string())?;
         let name = entry.file_name();
         if name.to_string_lossy().ends_with(".tmp") { continue; }
+        // 升级备份不随数据迁移/便携搬迁复制（G5）：新数据根里不保留旧 upgrade-backups。
+        if name.to_string_lossy() == "upgrade-backups" { continue; }
         let target = dst.join(&name);
         if file_type.is_dir() {
             copy_dir_contents(&entry.path(), &target)?;
@@ -1113,6 +1134,33 @@ fn compatible_manifest(root: &Path) -> Result<Option<StoreManifest>, String> {
     Ok(Some(manifest))
 }
 
+/// 升级备份保留的代数上限（G5）：只保留最近几份完整备份，避免多代升级无限膨胀。
+const UPGRADE_BACKUP_KEEP: usize = 3;
+
+/// 把已写完并带 .complete 的 stage 发布为 target；rename 失败时复查 target 的 .complete
+/// （双开首次升级时另一个实例可能已抢先发布同一个 before-<ver>，G4）。
+fn publish_backup_dir(stage: &Path, target: &Path) -> bool {
+    match fs::rename(stage, target) {
+        Ok(()) => true,
+        Err(_) => target.join(".complete").is_file(),
+    }
+}
+
+/// 清理过旧的 before-* 完整备份，最多保留 keep 份（按修改时间新→旧）；没有 .complete 的不参与保留计数。
+fn prune_upgrade_backups(dir: &Path, keep: usize) {
+    let Ok(read) = fs::read_dir(dir) else { return; };
+    let mut backups: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for entry in read.flatten() {
+        let path = entry.path();
+        if !path.is_dir() || !entry.file_name().to_string_lossy().starts_with("before-") { continue; }
+        if !path.join(".complete").is_file() { continue; }
+        let mtime = entry.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
+        backups.push((mtime, path));
+    }
+    backups.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, path) in backups.into_iter().skip(keep) { let _ = fs::remove_dir_all(path); }
+}
+
 // A verified flat layout can be restored without the generation pointer or any cache.
 fn backup_before_upgrade(root: &Path, files: &BTreeMap<String, String>, legacy: Option<&str>) -> Result<(), String> {
     if files.is_empty() && legacy.is_none() { return Ok(()); }
@@ -1122,7 +1170,9 @@ fn backup_before_upgrade(root: &Path, files: &BTreeMap<String, String>, legacy: 
     fs::create_dir_all(&dir).map_err(|_| failure())?;
     if dir.is_symlink() || target.is_symlink() { return Err(failure()); }
     if target.exists() {
-        return if target.join(".complete").is_file() { Ok(()) } else { Err(failure()) };
+        if !target.join(".complete").is_file() { return Err(failure()); }
+        prune_upgrade_backups(&dir, UPGRADE_BACKUP_KEEP);
+        return Ok(());
     }
     let stage = dir.join(next_generation_id(&dir));
     fs::create_dir(&stage).map_err(|_| failure())?;
@@ -1141,16 +1191,43 @@ fn backup_before_upgrade(root: &Path, files: &BTreeMap<String, String>, legacy: 
             if let Some(text) = legacy { write("ciel-data.json", text)?; }
         }
         write(".complete", env!("CARGO_PKG_VERSION"))?;
-        fs::rename(&stage, &target).map_err(|_| failure())
+        if publish_backup_dir(&stage, &target) { Ok(()) } else { Err(failure()) }
     })();
-    if result.is_err() { let _ = fs::remove_dir_all(stage); }
+    if result.is_err() || stage.exists() { let _ = fs::remove_dir_all(&stage); }
+    if result.is_ok() { prune_upgrade_backups(&dir, UPGRADE_BACKUP_KEEP); }
     result
 }
 
+/// 串行化所有会读/写/迁移同一数据根的 store 操作（load/save/relocate）。
+/// relocate 会复制数据根、切换指针再删除旧根；若 200ms 防抖触发的 save 在迁移窗口里
+/// 解析到旧根并提交，旧根随后被删就会丢数据。三条命令都只在 spawn_blocking 线程里
+/// 持有该进程级锁，不占 Tauri 主线程；ciel_store_location 保持无锁只读指针，避免长迁移冻 UI。
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn with_store_lock<T>(operation: impl FnOnce() -> T) -> T {
+    // 单次操作 panic 不应毒化后续所有保存/读取；取回 poisoned 内部值继续串行。
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    operation()
+}
+
 /// 读规范化数据根里的固定布局文件；另回报旧版单文件 ciel-data.json（首次升级迁移用）。
+/// 磁盘读取与升级前备份都在阻塞线程池执行（G3），不占主线程；备份失败不中止启动，
+/// 而是带上 backup_error 返回已读数据，让前端进入只读模式并可导出备份（G2）。
 #[tauri::command]
-fn ciel_store_load(app: tauri::AppHandle) -> Result<StoreLoad, String> {
-    let (root, _, _, _) = resolve_store_root(&app)?;
+async fn ciel_store_load(app: tauri::AppHandle) -> Result<StoreLoad, String> {
+    tauri::async_runtime::spawn_blocking(move || with_store_lock(|| load_store(&app)))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// 升级前备份失败的原因（供 load_store 报告给前端进入只读模式）。版本一致时不需要备份，返回 None。
+fn upgrade_backup_error(root: &Path, files: &BTreeMap<String, String>, legacy: Option<&str>, current_version: Option<&str>) -> Option<String> {
+    if current_version == Some(env!("CARGO_PKG_VERSION")) { return None; }
+    backup_before_upgrade(root, files, legacy).err()
+}
+
+fn load_store(app: &tauri::AppHandle) -> Result<StoreLoad, String> {
+    let (root, _, _, _) = resolve_store_root(app)?;
     let manifest = compatible_manifest(&root)?;
     let generation = manifest.as_ref().map(|m| m.generation.clone()).unwrap_or_default();
     let files = read_store_files(&root);
@@ -1164,50 +1241,83 @@ fn ciel_store_load(app: tauri::AppHandle) -> Result<StoreLoad, String> {
             break;
         }
     }
-    if manifest.and_then(|m| m.app_version).as_deref() != Some(env!("CARGO_PKG_VERSION")) {
-        backup_before_upgrade(&root, &files, legacy.as_deref())?;
-    }
-    Ok(StoreLoad { files, legacy, generation })
+    let backup_error = upgrade_backup_error(&root, &files, legacy.as_deref(), manifest.and_then(|m| m.app_version).as_deref());
+    Ok(StoreLoad { files, legacy, generation, backup_error })
 }
 
 /// 事务式提交完整规范化布局：新代写全并校验 → 原子切换 manifest；写一半失败不会影响已提交数据。
 /// expected_generation 是加载时拿到的 token：磁盘 manifest 已被其它实例更新则拒绝覆盖（store-external-change）。
 #[tauri::command]
-fn ciel_store_save(app: tauri::AppHandle, files: BTreeMap<String, String>, expected_generation: Option<String>) -> Result<String, String> {
-    let (root, _, _, _) = resolve_store_root(&app)?;
-    let manifest = compatible_manifest(&root)?;
+async fn ciel_store_save(app: tauri::AppHandle, files: BTreeMap<String, String>, expected_generation: Option<String>) -> Result<String, String> {
+    // B8：全量校验、写代与逐字节回读都在阻塞线程池执行，不占 Tauri 主线程。
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let result = with_store_lock(|| {
+            let (root, _, _, _) = resolve_store_root(&app)?;
+            store_save_at(&root, &files, expected_generation.as_deref())
+        });
+        log_blocking_elapsed("ciel_store_save", started);
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 在已持有 STORE_LOCK 的前提下把整份 store 提交到 root；expected_generation 防止覆盖其它实例。
+fn store_save_at(root: &Path, files: &BTreeMap<String, String>, expected_generation: Option<&str>) -> Result<String, String> {
+    let manifest = compatible_manifest(root)?;
     let current = manifest.as_ref().map(|m| m.generation.clone()).unwrap_or_default();
     if let Some(expected) = expected_generation {
         if expected != current { return Err("store-external-change".into()); }
     }
-    commit_store_files(&root, &files)
+    commit_store_files(root, files)
 }
 
 /// 把数据根迁到 `<baseDir>/ciel_data`（或恢复默认）；旧目录在复制且写指针成功后删除。
 #[tauri::command]
-fn ciel_store_relocate(app: tauri::AppHandle, base_dir: Option<String>) -> Result<StoreLocation, String> {
+async fn ciel_store_relocate(app: tauri::AppHandle, base_dir: Option<String>) -> Result<StoreLocation, String> {
+    // B9：递归复制/删除整个数据根在阻塞线程池执行；全程持 STORE_LOCK，迁移期间 load/save 排队等待。
+    tauri::async_runtime::spawn_blocking(move || {
+    let started = std::time::Instant::now();
+    let result = with_store_lock(|| {
     let (current, default_root, _, locked) = resolve_store_root(&app)?;
     if locked { return Err("locked-by-env".into()); }
-    let target = target_root_for_relocate(base_dir.as_deref(), &default_root)?;
-    ensure_relocatable_target(&current, &target)?;
+    relocate_store_at(&current, &default_root, base_dir.as_deref(), |pointer_base| write_store_pointer(&app, pointer_base))
+    });
+    log_blocking_elapsed("ciel_store_relocate", started);
+    result
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 在已持有 STORE_LOCK 的前提下迁移数据根：复制成功并写入新指针后才删除旧目录。
+fn relocate_store_at(
+    current: &Path,
+    default_root: &Path,
+    base_dir: Option<&str>,
+    write_pointer: impl FnOnce(Option<&str>) -> Result<(), String>,
+) -> Result<StoreLocation, String> {
+    let target = target_root_for_relocate(base_dir, default_root)?;
+    ensure_relocatable_target(current, &target)?;
     if current != target {
-        publish_copied_dir(if current.exists() { Some(current.as_path()) } else { None }, &target, "relocate")?;
+        publish_copied_dir(if current.exists() { Some(current) } else { None }, &target, "relocate")?;
         let pointer_base = if target == default_root {
             None
         } else {
-            base_dir.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            base_dir.map(str::trim).filter(|s| !s.is_empty())
         };
-        if let Err(error) = write_store_pointer(&app, pointer_base) {
+        if let Err(error) = write_pointer(pointer_base) {
             let _ = fs::remove_dir_all(&target);
             return Err(error);
         }
-        if current.exists() { let _ = fs::remove_dir_all(&current); }
+        if current.exists() { let _ = fs::remove_dir_all(current); }
     } else if target == default_root {
-        write_store_pointer(&app, None)?;
-    } else if let Some(base) = base_dir.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        write_store_pointer(&app, Some(base))?;
+        write_pointer(None)?;
+    } else if let Some(base) = base_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        write_pointer(Some(base))?;
     }
-    Ok(store_location_of(&target, &default_root, target != default_root, false))
+    Ok(store_location_of(&target, default_root, target != default_root, false))
 }
 
 #[derive(serde::Serialize)]
@@ -1238,23 +1348,33 @@ fn asset_url_to_library_file(url: &str) -> Result<PathBuf, String> {
 /// 传了 `bpm` 时按这个已知 BPM 只算 offset（不重新估 BPM）。
 /// 只返回结果，不写谱；调用方（前端）负责按 Rate 缩放并让用户确认应用。
 #[tauri::command]
-fn ciel_detect_bpm(
+async fn ciel_detect_bpm(
     audio_url: String,
     bpm: Option<f64>,
     state: State<'_, LibraryState>,
 ) -> Result<BpmGuess, String> {
-    let real = asset_url_to_library_file(&audio_url)?;
     let root = state
         .root
         .read()
         .map_err(|_| "state-unavailable".to_string())?
         .clone();
-    let root_real = fs::canonicalize(&root).map_err(|_| "library-not-found".to_string())?;
-    if !real.starts_with(&root_real) {
-        return Err("forbidden".to_string());
-    }
-    let result = ciel_bpm::analyze_file(&real, bpm).map_err(|e| format!("detect-failed: {e}"))?;
-    Ok(BpmGuess { bpm: result.bpm, offset_ms: result.offset_ms })
+    // B9：读音频与 BPM 分析（解码/计算）在阻塞线程池执行。
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = std::time::Instant::now();
+        let result = (|| {
+            let real = asset_url_to_library_file(&audio_url)?;
+            let root_real = fs::canonicalize(&root).map_err(|_| "library-not-found".to_string())?;
+            if !real.starts_with(&root_real) {
+                return Err("forbidden".to_string());
+            }
+            let result = ciel_bpm::analyze_file(&real, bpm).map_err(|e| format!("detect-failed: {e}"))?;
+            Ok(BpmGuess { bpm: result.bpm, offset_ms: result.offset_ms })
+        })();
+        log_blocking_elapsed("ciel_detect_bpm", started);
+        result
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// 当前曲库根目录（界面面包屑展示用）。
@@ -1304,16 +1424,20 @@ mod storyboard;
 
 /// 读取曲目目录下单个 .osu 的文本；拒绝路径穿越与经符号链接逃出曲库。
 #[tauri::command]
-fn ciel_load_chart(folder: String, file: String, state: State<'_, LibraryState>) -> Result<ChartDoc, String> {
-    let is_osu = file.len() > 4 && file.to_ascii_lowercase().ends_with(".osu");
-    if !is_segment(&folder) || !is_segment(&file) || !is_osu {
-        return Err("invalid-params".to_string());
-    }
+async fn ciel_load_chart(folder: String, file: String, state: State<'_, LibraryState>) -> Result<ChartDoc, String> {
     let root = state
         .root
         .read()
         .map(|guard| guard.clone())
         .map_err(|_| "state-unavailable".to_string())?;
+    // B6：canonicalize/读文件的路径校验与读盘放在阻塞线程池执行。
+    tauri::async_runtime::spawn_blocking(move || {
+    let started = std::time::Instant::now();
+    let result = (|| {
+    let is_osu = file.len() > 4 && file.to_ascii_lowercase().ends_with(".osu");
+    if !is_segment(&folder) || !is_segment(&file) || !is_osu {
+        return Err("invalid-params".to_string());
+    }
     let root_real = fs::canonicalize(&root).map_err(|_| "not-found".to_string())?;
     let set_dir = root.join(&folder);
     if !set_dir.is_dir() {
@@ -1336,6 +1460,12 @@ fn ciel_load_chart(folder: String, file: String, state: State<'_, LibraryState>)
         file,
         text: String::from_utf8_lossy(&bytes).into_owned(),
     })
+    })();
+    log_blocking_elapsed("ciel_load_chart", started);
+    result
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /* ------------------------------ ciel 资源协议 ------------------------------ */
@@ -1618,7 +1748,11 @@ fn ciel_startup_ready(window: tauri::WebviewWindow<Wry>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn ciel_open_chart_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+async fn ciel_open_chart_text(app: tauri::AppHandle, text: String) -> Result<(), String> {
+    // B6：快照写盘与启动查看器在阻塞线程池执行，避免大谱面文本冻结主线程。
+    tauri::async_runtime::spawn_blocking(move || {
+    let started = std::time::Instant::now();
+    let result = (|| {
     use std::io::Write;
     // Only expose a text snapshot. Never dispatch a caller-provided path or .osu association.
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("chart-text");
@@ -1641,6 +1775,12 @@ fn ciel_open_chart_text(app: tauri::AppHandle, text: String) -> Result<(), Strin
     }
     std::process::Command::new("explorer.exe").arg(path).spawn().map_err(|e| e.to_string())?;
     Ok(())
+    })();
+    log_blocking_elapsed("ciel_open_chart_text", started);
+    result
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -2019,6 +2159,64 @@ mod tests {
     }
 
     #[test]
+    fn backup_publish_race_accepts_complete_target() {
+        let dir = temp_dir("backup-race");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("before-race");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join(".complete"), env!("CARGO_PKG_VERSION")).unwrap();
+        let stage = dir.join("stage-a");
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("meta.json"), "{}").unwrap();
+        assert!(publish_backup_dir(&stage, &target), "a losing rename against a complete backup is treated as success");
+        fs::remove_dir_all(&stage).ok();
+        fs::remove_file(target.join(".complete")).unwrap();
+        // Keep the incomplete target non-empty: Windows rename can replace an empty directory, but not a filled one.
+        fs::write(target.join("meta.json"), "{}").unwrap();
+        let stage_b = dir.join("stage-b");
+        fs::create_dir_all(&stage_b).unwrap();
+        assert!(!publish_backup_dir(&stage_b, &target), "an incomplete target is still an error");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn upgrade_backups_are_pruned_and_not_copied_by_relocation() {
+        let dir = temp_dir("backup-keep");
+        fs::create_dir_all(&dir).unwrap();
+        for i in 0..5 {
+            let b = dir.join(format!("before-{i}"));
+            fs::create_dir_all(&b).unwrap();
+            fs::write(b.join(".complete"), "ok").unwrap();
+        }
+        prune_upgrade_backups(&dir, 3);
+        let remaining = fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().path().is_dir()).count();
+        assert_eq!(remaining, 3, "only three complete backups are retained");
+        let src = temp_dir("reloc-src");
+        let dst = temp_dir("reloc-dst");
+        fs::create_dir_all(src.join("upgrade-backups/before-old")).unwrap();
+        fs::write(src.join("upgrade-backups/before-old/.complete"), "ok").unwrap();
+        fs::write(src.join("meta.json"), "{}").unwrap();
+        copy_dir_contents(&src, &dst).unwrap();
+        assert!(dst.join("meta.json").is_file());
+        assert!(!dst.join("upgrade-backups").exists(), "relocation copy skips upgrade-backups");
+        fs::remove_dir_all(&dir).ok(); fs::remove_dir_all(&src).ok(); fs::remove_dir_all(&dst).ok();
+    }
+
+    #[test]
+    fn upgrade_backup_failure_is_reported_for_read_only_boot_without_aborting() {
+        let root = temp_dir("backup-fatal");
+        fs::create_dir_all(&root).unwrap();
+        // A plain file where the backup directory should go makes create_dir_all fail.
+        fs::write(root.join("upgrade-backups"), "not a directory").unwrap();
+        let mut files = BTreeMap::new();
+        for key in STORE_FILES { files.insert(key.to_string(), "{}".into()); }
+        let error = upgrade_backup_error(&root, &files, None, Some("0.0.0-old"));
+        assert!(error.as_deref().map(|e| e.starts_with("store-backup:")).unwrap_or(false), "backup failure is surfaced as a store-backup reason");
+        assert!(upgrade_backup_error(&root, &files, None, Some(env!("CARGO_PKG_VERSION"))).is_none(), "same-version loads do not attempt an upgrade backup");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
     fn future_store_formats_stop_before_generation_fallback() {
         let root = temp_dir("future-format");
         let path = root.join(STORE_MANIFEST_FILE);
@@ -2100,6 +2298,79 @@ mod tests {
         assert_eq!(target_root_for_relocate(None, &default_root).unwrap(), default_root);
         assert_eq!(target_root_for_relocate(Some(root.to_str().unwrap()), &default_root).unwrap(), root.join("ciel_data"));
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn store_relocate_serializes_concurrent_save_against_old_root() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let base = temp_dir("store-lock");
+        let old_root = base.join("old").join("ciel_data");
+        let default_root = base.join("appdata").join("ciel_data");
+        let new_base = base.join("new");
+        let new_root = new_base.join("ciel_data");
+        let make_files = |tag: &str| -> BTreeMap<String, String> {
+            let mut files = BTreeMap::new();
+            for rel in STORE_FILES {
+                files.insert(rel.to_string(), format!("{{\"tag\":\"{}\",\"file\":\"{}\"}}", tag, rel));
+            }
+            files
+        };
+        commit_store_files(&old_root, &make_files("old")).unwrap();
+        let current_root = Arc::new(Mutex::new(old_root.clone()));
+        let (relocate_window_tx, relocate_window_rx) = channel::<()>();
+        let (release_relocate_tx, release_relocate_rx) = channel::<()>();
+        let relocator = {
+            let old_root = old_root.clone();
+            let default_root = default_root.clone();
+            let base_dir = new_base.to_string_lossy().to_string();
+            let new_root = new_root.clone();
+            let current_root = Arc::clone(&current_root);
+            std::thread::spawn(move || {
+                with_store_lock(|| {
+                    relocate_store_at(&old_root, &default_root, Some(base_dir.as_str()), |_pointer_base| {
+                        // 复制已完成、旧根仍存在：这正是并发 save 若不加锁会写进待删目录的窗口。
+                        relocate_window_tx.send(()).unwrap();
+                        release_relocate_rx.recv().unwrap();
+                        *current_root.lock().unwrap() = new_root.clone();
+                        Ok(())
+                    }).map(|location| location.root)
+                })
+            })
+        };
+        relocate_window_rx.recv().unwrap();
+        let (save_started_tx, save_started_rx) = channel::<()>();
+        let (save_entered_tx, save_entered_rx) = channel::<()>();
+        let (save_result_tx, save_result_rx) = channel::<Result<String, String>>();
+        let saver = {
+            let current_root = Arc::clone(&current_root);
+            let files = make_files("new");
+            std::thread::spawn(move || {
+                save_started_tx.send(()).unwrap();
+                let saved = with_store_lock(|| {
+                    save_entered_tx.send(()).unwrap();
+                    let root = current_root.lock().unwrap().clone();
+                    store_save_at(&root, &files, None)
+                });
+                save_result_tx.send(saved).unwrap();
+            })
+        };
+        save_started_rx.recv().unwrap();
+        assert!(
+            save_entered_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "a save must wait while relocate holds the store lock"
+        );
+        release_relocate_tx.send(()).unwrap();
+        let moved_root = relocator.join().expect("relocator thread").expect("relocate");
+        save_entered_rx.recv_timeout(Duration::from_secs(5)).expect("save acquires the lock after relocate");
+        save_result_rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        saver.join().unwrap();
+        assert_eq!(moved_root, new_root);
+        assert!(!old_root.exists(), "the old root is removed only after the pointer moved");
+        assert_eq!(*current_root.lock().unwrap(), new_root);
+        assert_eq!(read_store_files(&new_root), make_files("new"));
+        fs::remove_dir_all(&base).ok();
     }
 
     #[test]

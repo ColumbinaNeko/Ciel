@@ -14,6 +14,7 @@ import type { SimpleChart } from "../../shared/convert";
 import type { MergedPackInput } from "./MergePackPanel";
 import type { MarathonEntry, MarathonMeta } from "./MarathonPanel";
 import { commitLocalProjects } from "./localProjects";
+import { findZipAssetEntry, inspectZipArchive, unquoteAssetName } from "./zipGuards";
 
 export type Notice = { kind: "ok" | "error" | "info"; text: string };
 
@@ -111,7 +112,7 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
     return true;
   };
 
-  const handleConcatMarathon = async (entries: MarathonEntry[], gapMs: number, meta: MarathonMeta): Promise<void> => {
+  const handleConcatMarathon = async (entries: MarathonEntry[], gapMs: number, meta: MarathonMeta, signal?: AbortSignal): Promise<void> => {
     try {
       const parts: SimpleChart[] = [];
       const audioParts: AudioPart[] = [];
@@ -122,13 +123,17 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
         for (const n of chart.notes) durationMs = Math.max(durationMs, n.end ?? n.start);
         const url = source.audioUrl ? assetUrl(source.audioUrl) : null;
         if (!cover && source.coverUrl) cover = source.coverUrl;
-        parts.push(chart); audioParts.push({ url, durationMs });
+        parts.push(chart); audioParts.push({ url, durationMs, name: source.name });
       }
       if (parts.length < 2) throw new Error(tr("error.marathonMinSets"));
       const gap = Number.isFinite(gapMs) ? Math.max(0, gapMs) : 1500;
       let mergedAudio: string | null;
-      try { mergedAudio = await concatAudio(audioParts, gap); }
-      catch { throw new Error(tr("error.marathonAudio")); }
+      try { mergedAudio = await concatAudio(audioParts, gap, signal); }
+      catch (e) {
+        if (signal?.aborted || (e as { name?: string } | null)?.name === "AbortError") throw new Error(tr("notice.marathonCancelled"));
+        // 保留具体原因（含缺段/解码失败段名），用户能看出是哪一段出问题。
+        throw new Error(tr("error.marathonAudio") + " " + (e instanceof Error ? e.message : ""));
+      }
       const merged = concatCharts(parts, gap, audioParts.map(p => p.durationMs));
       const outName = meta.diffName.trim() || "Marathon";
       const outTitle = meta.title.trim() || merged.title;
@@ -156,7 +161,11 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
       if (!await addSet(set, [outText])) return;
       setSelected({ folder, diff: set.diffs[0], key: setKey(set) }); setMappingOpen(false); media.enterEditor(); setScene("editor");
       setNotice({ kind: "ok", text: mergedAudio ? tr("notice.marathonOkAudio", { count: parts.length }) : tr("notice.marathonOkChartsOnly", { count: parts.length }) });
-    } catch (e) { setNotice({ kind: "error", text: tr("notice.marathonFailed", { msg: e instanceof Error ? e.message : String(e) }) }); }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg === tr("notice.marathonCancelled")) setNotice({ kind: "info", text: msg });
+      else setNotice({ kind: "error", text: tr("notice.marathonFailed", { msg }) });
+    }
   };
 
   const handleImportFormat = async (file: File): Promise<void> => {
@@ -190,6 +199,8 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
       if (!["osz", "mcz", "qp", "zip"].includes(ext)) throw new Error(tr("error.unsupportedFormat", { ext }));
       const { default: JSZip } = await import("jszip");
       const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      // A11：在解压任何条目之前先按条目数/单条与总解压体积/路径深度把关，超限直接拒绝。
+      if (inspectZipArchive(Object.values(zip.files)).error) throw new Error(tr("error.importZipRejected"));
       const allFiles = Object.values(zip.files).filter((f) => !f.dir && !f.name.startsWith("__MACOSX") && !(f.name.split("/").pop() ?? "").startsWith("."));
       const byPath = new Map<string, (typeof allFiles)[number]>();
       const byBaseCount = new Map<string, { entry: (typeof allFiles)[number]; count: number }>();
@@ -211,20 +222,10 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
           return "data:" + mime + ";base64," + await f.async("base64");
         } catch { return null; }
       };
-      const audioFiles = allFiles.filter((f) => /\.(mp3|ogg|wav|flac|m4a)$/i.test(f.name));
-      const imageFiles = allFiles.filter((f) => /\.(jpe?g|png|gif|webp|bmp)$/i.test(f.name));
-      const uniqueAudio = audioFiles.length === 1 ? audioFiles[0] : undefined;
-      const uniqueImage = imageFiles.length === 1 ? imageFiles[0] : undefined;
       const assetCache = new Map<string, string | null>();
-      const readAsset = async (name: string, chartEntryName: string, kind: "audio" | "image"): Promise<string | null> => {
-        const clean = name.replace(/\\/g, "/").replace(/^\.\//, "").trim();
-        const dir = chartEntryName.includes("/") ? chartEntryName.slice(0, chartEntryName.lastIndexOf("/") + 1) : "";
-        let entry: (typeof allFiles)[number] | undefined;
-        if (clean !== "") {
-          const rel = clean.startsWith("/") ? clean.slice(1).toLowerCase() : (dir + clean).toLowerCase();
-          entry = byPath.get(rel) ?? uniqueByBase(baseNameOf(clean));
-        }
-        if (!entry) entry = kind === "audio" ? uniqueAudio : uniqueImage;
+      // A11：只按谱面声明的名字（相对路径 → 全局唯一基名）找资源；找不到就是 null，不再回退到“包内唯一资源”。
+      const readAsset = async (name: string, chartEntryName: string): Promise<string | null> => {
+        const entry = findZipAssetEntry(name, chartEntryName, byPath, uniqueByBase);
         if (!entry) return null;
         const key = entry.name;
         if (assetCache.has(key)) return assetCache.get(key) ?? null;
@@ -242,8 +243,8 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
             const parsed = parseOsuFile(entry.name, rawText);
             if (!parsed.ok) continue;
             const d = parsed.data;
-            const audioUrl = await readAsset(d.audioName ?? "", entry.name, "audio");
-            const bgUrl = await readAsset(d.backgroundName ?? "", entry.name, "image");
+            const audioUrl = await readAsset(d.audioName ?? "", entry.name);
+            const bgUrl = await readAsset(d.backgroundName ?? "", entry.name);
             items.push({ text: rawText, name: d.diff.name, keys: d.diff.keys, od: d.diff.od, hp: d.diff.hp, bpm: d.diff.bpm ?? null, title: d.title, artist: d.artist, creator: d.creator, audioUrl, bgUrl });
             continue;
           }
@@ -253,14 +254,14 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
             try { const doc = JSON.parse(rawText) as { meta?: { background?: string; song?: { audio?: string; background?: string } } }; bgName = doc.meta?.song?.background ?? doc.meta?.background ?? ""; audioName = doc.meta?.song?.audio ?? ""; } catch { /* ignore */ }
           } else if (lower.endsWith(".qua")) {
             chart = parseQuaChart(rawText);
-            audioName = field(rawText, "AudioFile");
-            bgName = rawText.match(/^BackgroundFile\s*:\s*(.+)$/m)?.[1]?.trim() ?? "";
+            audioName = unquoteAssetName(field(rawText, "AudioFile"));
+            bgName = unquoteAssetName(rawText.match(/^BackgroundFile\s*:\s*(.+)$/m)?.[1] ?? "");
           } else {
             chart = null;
           }
           if (!chart || !chart.notes.length) continue;
-          const audioUrl = await readAsset(audioName, entry.name, "audio");
-          const bgUrl = await readAsset(bgName, entry.name, "image");
+          const audioUrl = await readAsset(audioName, entry.name);
+          const bgUrl = await readAsset(bgName, entry.name);
           items.push({ text: chartToOsuText(chart), name: chart.version || "Imported", keys: chart.keys, od: 8, hp: 8, bpm: chart.bpm ?? null, title: chart.title, artist: chart.artist, creator: chart.creator, audioUrl, bgUrl });
         } catch { /* skip malformed chart */ }
       }

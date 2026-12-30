@@ -29,6 +29,22 @@ export const sortedPoints = (points: TimingPoint[]): TimingPoint[] => ordered(po
 export const redPoints = (points: TimingPoint[]): TimingPoint[] => ordered(points).reds;
 export const greenPoints = (points: TimingPoint[]): TimingPoint[] => ordered(points).greens;
 
+/** 只切 KIAI 而 SV 没变的继承点不画蓝标；按点的 id 隐藏，同一时刻其他真正改变 SV 的点不受影响。 */
+export function hiddenSpeedMarkerIds(points: TimingPoint[]): Set<string> {
+  const hidden = new Set<string>();
+  let kiai = false;
+  let speed = 1;
+  for (const point of ordered(points).all) {
+    const nextSpeed = point.uninherited ? 1 : point.sv ?? 1;
+    if (point.kiai !== kiai) {
+      kiai = point.kiai;
+      if (!point.uninherited && Math.abs(nextSpeed - speed) < 0.001) hidden.add(point.id);
+    }
+    speed = nextSpeed;
+  }
+  return hidden;
+}
+
 const FALLBACK_RED: TimingPoint = {
   id: "default-red",
   time: 0,

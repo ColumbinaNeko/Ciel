@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import type { ManiaNote, TimingPoint } from "../types";
 import type { MapSettingsDiff, MapSettingsMeta } from "../features/MapSettingsPanel";
-import { canRedoSnapshot, canUndoSnapshot, clearOtherHistories, createDocumentHistory, recordUndoSnapshot, redoSnapshot, undoSnapshot } from "../lib/documentHistory";
+import { canRedoSnapshot, canUndoSnapshot, clearOtherHistories, createDocumentHistory, keepOnlyHistories, recordUndoSnapshot, redoSnapshot, undoSnapshot } from "../lib/documentHistory";
 
 export type DocSnapshot = {
   markers?: { list: number[]; labels: Record<string,string> };
@@ -25,6 +25,8 @@ export type DocumentHistorySession = {
   redo: () => DocSnapshot | null;
   /** 项目级恢复后清掉其它文档的旧撤销栈，避免之后从别的难度撤销回恢复前。 */
   clearOtherDocs: (keepDoc: string) => void;
+  /** 项目级恢复后只保留仍存在文档的历史栈。 */
+  keepOnly: (docs: ReadonlySet<string>) => void;
 };
 
 export function useDocumentHistory(): DocumentHistorySession {
@@ -65,11 +67,17 @@ export function useDocumentHistory(): DocumentHistorySession {
     clearOtherHistories(historyRef.current, keepDoc);
     bump((n) => n + 1);
   };
+  const keepOnly = (docs: ReadonlySet<string>): void => {
+    keepOnlyHistories(historyRef.current, docs);
+    // 当前文档也被删掉时不能继续 capture 旧文档快照，否则同一 tick 内撤销/记录会引用已移除的文档。
+    if (currentRef.current && !docs.has(currentRef.current.doc)) currentRef.current = null;
+    bump((n) => n + 1);
+  };
   return {
     setCurrent: (snap: DocSnapshot | null): void => { currentRef.current = snap; },
     capture, record, push,
     canUndo: (doc: string): boolean => canUndoSnapshot(historyRef.current, doc),
     canRedo: (doc: string): boolean => canRedoSnapshot(historyRef.current, doc),
-    undo, redo, clearOtherDocs,
+    undo, redo, clearOtherDocs, keepOnly,
   };
 }

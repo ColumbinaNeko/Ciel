@@ -329,6 +329,9 @@ export function useEditorKeys({
       updateShift(false);
       selectionDragRef.current = null;
       selectionAutoscrollTimeRef.current = null;
+      // E5：失焦时也放弃进行中的移动/拉伸/放置长条手势，避免回来时还抓着旧引用。
+      dragRef.current = null;
+      moveDragRef.current = null;
     };
 
     // 捕获阶段监听 keydown：同一个键如果被音符区用掉，window 上的全局热键就看不到它。

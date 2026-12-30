@@ -20,12 +20,15 @@ export function WaveformComparison({
   timeScale,
   timingPoints,
   getCurrentTime,
+  playing = false,
 }: {
   audioBuffer: AudioBuffer | null;
   /** 谱面时间 → 音频时间：音频以这个倍率播放（Rate 难度 >1）。 */
   timeScale: number;
   timingPoints: TimingPoint[];
   getCurrentTime: () => number;
+  /** 只有播放中才持续逐帧重绘；暂停/空闲时按需画一帧（E6）。 */
+  playing?: boolean;
 }) {
   const t = useT();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -36,6 +39,8 @@ export function WaveformComparison({
   const [hasRed, setHasRed] = useState(true);
   const inputsRef = useRef({ audioBuffer, timeScale, timingPoints, getCurrentTime, zoom });
   inputsRef.current = { audioBuffer, timeScale, timingPoints, getCurrentTime, zoom };
+  /** 让任意一次 React 提交都能按需请求一帧（不轮询）。 */
+  const requestPaintRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -69,11 +74,12 @@ export function WaveformComparison({
     let raf = 0;
     let lastKey = "";
     const draw = () => {
-      raf = requestAnimationFrame(draw);
       const input = inputsRef.current;
       const layout = comparisonRows(input.timingPoints, input.getCurrentTime(), ROWS_BEFORE, ROWS_AFTER);
+      // E7：key 覆盖整组行（拍/时间/标签/重拍）、beatMs 与红线；下一红线改变行集合（rows.length / 下一行）也会重绘。
+      const rowSig = layout ? layout.rows.map((r) => `${r.beat}:${r.time}:${r.label}:${r.downbeat ? 1 : 0}`).join("|") : "";
       const key = layout
-        ? `${layout.red.id}:${layout.red.time}:${layout.red.bpm}:${layout.red.meter}:${layout.rows[0]?.beat}:${input.zoom}:${input.timeScale}`
+        ? `${layout.red.id}:${layout.red.time}:${layout.red.bpm}:${layout.red.meter}:${layout.beatMs}:${rowSig}:${input.zoom}:${input.timeScale}`
         : "none";
       if (key === lastKey) return;
       lastKey = key;
@@ -118,9 +124,19 @@ export function WaveformComparison({
       ctx.fillStyle = accentRgbCss();
       ctx.fillRect(Math.round(centre), 0, 1, layout.rows.length * rowHeight);
     };
-    draw();
-    return () => cancelAnimationFrame(raf);
-  }, [audioBuffer, width, boxHeight]);
+    const frame = () => {
+      raf = 0;
+      draw();
+      // E6：只有播放中才继续逐帧；暂停/空闲画完这一帧就停，不再永久 rAF 轮询。
+      if (playing) raf = requestAnimationFrame(frame);
+    };
+    const requestPaint = () => { if (!raf) raf = requestAnimationFrame(frame); };
+    requestPaintRef.current = requestPaint;
+    requestPaint();
+    return () => { requestPaintRef.current = null; cancelAnimationFrame(raf); };
+  }, [audioBuffer, width, boxHeight, playing]);
+  // 任意 prop/state 变化（时序点、缩放、时间、播放状态）提交后按需请求一帧；没有变化就不排帧。
+  useEffect(() => { requestPaintRef.current?.(); });
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">

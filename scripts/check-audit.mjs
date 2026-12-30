@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
 const dir = mkdtempSync(join(tmpdir(), "ciel-audit-check-"));
 const root = new URL("../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-esbuild.buildSync({ entryPoints: [root + "editor/lib/designReaders.ts", root + "editor/lib/editorClock.ts", root + "editor/lib/seekVisualClock.ts", root + "editor/useSetRatings.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
+esbuild.buildSync({ entryPoints: [root + "editor/lib/designReaders.ts", root + "editor/lib/editorClock.ts", root + "editor/lib/seekVisualClock.ts", root + "editor/useSetRatings.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "main/mapping/zipGuards.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts", root + "editor/lib/playbackRate.ts", root + "editor/lib/timing.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
 const railLabels = await import(pathToFileURL(join(dir, "difficultyRail.js")).href);
 const oe = await import(pathToFileURL(join(dir, "osuEdit.js")).href);
 const os = await import(pathToFileURL(join(dir, "osu.js")).href);
@@ -21,9 +21,11 @@ const libSettings = await import(pathToFileURL(join(dir, "settingsSchema.js")).h
 const libKeys = await import(pathToFileURL(join(dir, "libraryKeybinds.js")).href);
 const libCmdsMod = await import(pathToFileURL(join(dir, "libraryCommands.js")).href);
 const storeLayout = await import(pathToFileURL(join(dir, "storageLayout.js")).href);
+const playbackRateMod = await import(pathToFileURL(join(dir, "playbackRate.js")).href);
+const timingLib = await import(pathToFileURL(join(dir, "timing.js")).href);
 let pass = 0, fail = 0; const ok = (c, name) => { if (c) pass++; else { fail++; console.error("FAIL", name); } };
 esbuild.buildSync({ entryPoints: [root + "app/releaseCheck.ts"], format: "esm", outdir: dir });
-const { newerRelease } = await import(pathToFileURL(join(dir, "releaseCheck.js")).href);
+const { newerRelease, checkRelease } = await import(pathToFileURL(join(dir, "releaseCheck.js")).href);
 {
   esbuild.buildSync({ entryPoints: [root + "app/devDiagnostics.ts"], bundle: true, platform: "node", format: "esm", outdir: dir });
   const debug = await import(pathToFileURL(join(dir, "devDiagnostics.js")).href);
@@ -44,6 +46,8 @@ const { newerRelease } = await import(pathToFileURL(join(dir, "releaseCheck.js")
     ok(debug.diagnostics().events.length === 4 && data.includes("1235 ms"), "dev listeners register once and log seek targets");
     for (let i = 0; i < 103; ++i) debug.markEvent();
     ok(debug.diagnostics().events.length === 100 && debug.diagnostics().events.every(e => e.event === "marker"), "dev event history evicts old entries");
+    const debugIds = debug.diagnostics().events.map(e => e.id);
+    ok(debugIds.length === 100 && debugIds.every((v, i) => typeof v === "number" && (i === 0 || v === debugIds[i - 1] + 1)), "G6: debug events keep consecutive unique monotonic ids after eviction");
     debug.clearEvents();
     stop();
     emit("error", { error });
@@ -59,6 +63,12 @@ ok(newerRelease("1.0.0-alpha.2", [{tag_name: "v1.0.0-alpha.3", assets: [{name:"C
 ok(newerRelease("1.0.0-alpha.2", ["v1.0.0-alpha.10", "v1.0.0-alpha.9"].map(releaseAsset)) === "v1.0.0-alpha.10", "release comparison uses numeric prerelease order");
 ok(newerRelease("1.0.0-beta.9", [releaseAsset("v1.0.0"),releaseAsset("v1.0.0-rc.2")]) === "v1.0.0", "stable release wins over rc");
 ok(newerRelease("1.0.0", [releaseAsset("v1.0.0"), { ...releaseAsset("v2.0.0"), draft: true }, { tag_name: "v3.0.0" }, releaseAsset("invalid")]) === null, "skip drafts, unsupported tags and missing executables");
+// G10：更新检查区分“确实无更新”与“全部过滤 / 无法解析”，并宽容匹配资产名。
+ok(checkRelease("1.0.0", [releaseAsset("v1.0.0")])?.status === "current", "G10: checkRelease reports current when a valid parsed release is not newer");
+ok(checkRelease("1.0.0", [{ ...releaseAsset("v2.0.0"), draft: true }, { tag_name: "v2.1.0", assets: [] }, releaseAsset("not-a-version")])?.status === "unparsed", "G10: all-filtered releases report unparsed instead of looking like no update");
+ok(checkRelease("1.0.0", { message: "garbage" })?.status === "unparsed" && checkRelease("1.0.0", [])?.status === "unparsed", "G10: malformed or empty release payloads report unparsed");
+ok(checkRelease("1.0.0", [{ tag_name: "v2.0.0", assets: [{ name: " cIeL-sEtUp.ExE " }] }])?.tag === "v2.0.0" && checkRelease("1.0.0", [{ tag_name: "v2.0.0", assets: [{ name: "ciel.exe" }] }])?.tag === "v2.0.0" && checkRelease("1.0.0", [{ tag_name: "v2.0.0", assets: [{ name: "Ciel-Setup.msi" }] }])?.status === "unparsed", "G10: release assets match Ciel-Setup.exe/Ciel.exe case-insensitively and ignore surrounding whitespace");
+ok(readFileSync(root + "app/AboutDialog.tsx", "utf8").includes("checkRelease(pkg.version") && readFileSync(root + "app/AboutDialog.tsx", "utf8").includes('"unparsed"') && readFileSync(root + "app/AboutDialog.tsx", "utf8").includes("about.releaseUnparsed") && readFileSync(root + "app/i18n.ts", "utf8").includes('"about.releaseUnparsed"'), "G10: AboutDialog distinguishes unparsed release info from a true no-update result and shows a dedicated message");
 const src = ["osu file format v14", "", "[General]", "AudioFilename: a.mp3", "PreviewTime: 2000", "Mode: 3", "", "[Metadata]", "Title:Test Song", "Artist:Test Artist", "Creator:Mapper", "Version:Hard", "", "[Difficulty]", "CircleSize:4", "OverallDifficulty:8", "HPDrainRate:8", "", "[TimingPoints]", "1328.614,500,4,1,0,100,1,8", "2000,-50,4,1,0,100,0,0", "", "[HitObjects]", "64,192,2000,1,0,0:0:0:0:", "448,192,2000,1,0,0:0:0:0:"].join("\n");
 const chart = os.parseOsu(src);
 ok(Math.abs(chart.timingPoints[0].time - 1328.614) < 1e-9, "parse keeps fractional timing time");
@@ -104,7 +114,7 @@ ok(!snapUiSource.includes("<select") && snapUiSource.includes("ce-snap-slider") 
 const transportSource = readFileSync(root + "editor/TransportBar.tsx", "utf8");
 ok(!transportSource.includes("<Slider") && transportSource.includes('type="range"') && (transportSource.match(/accent-accent uixl:w-24/g) || []).length >= 2 && transportSource.includes('snapGrid ? "1/" + snapDivisor : t("transport.gridOff")') && snapState.snapInputText({ snapDivisor: 4, snapGrid: false }) === "0", "native grid and zoom sliders label a hidden grid explicitly and retain zero input");
 const rateUiSource = ["editor/EditorShell.tsx", "editor/tools/rates/RateChangerPanel.tsx", "editor/tools/rates/index.tsx", "editor/tools/base/types.ts", "editor/features/PpCounter.tsx"].map((p) => readFileSync(root + p, "utf8")).join("\n");
-ok(!rateUiSource.includes("media.setPlaybackRate(open ? rate : 1)") && !rateUiSource.includes("updateCielSettings({ keepPitchWhenSlowed: checked })") && rateUiSource.includes("onPreviewChange?.({ rate, keepPitch })") && rateUiSource.includes("useState(true)") && rateUiSource.includes("ratePreviewActive") && rateUiSource.includes("disabled={ratePreviewActive}") && rateUiSource.includes("playbackRate={ppRateAtOpen ??") && rateUiSource.includes("media.setPlaybackRate(ratePreview.rate)") && rateUiSource.includes("media.setPreservesPitch(ratePreview.keepPitch)") && rateUiSource.includes("media.setPreservesPitch(true)") && rateUiSource.includes("disabled={disabled}"), "rate preview is handed to EditorShell, bottom speed is disabled/preserved during preview, restored on close, and always preserves pitch");
+ok(!rateUiSource.includes("media.setPlaybackRate(open ? rate : 1)") && !rateUiSource.includes("updateCielSettings({ keepPitchWhenSlowed: checked })") && rateUiSource.includes("onPreviewChange?.({ rate, keepPitch })") && rateUiSource.includes("useState(true)") && rateUiSource.includes("ratePreviewActive") && rateUiSource.includes("disabled={ratePreviewActive}") && rateUiSource.includes("playbackRate={ratePreviewActive ? basePlaybackRate :") && rateUiSource.includes("derivePlaybackRate({") && rateUiSource.includes("media.setPreservesPitch(ratePreview.keepPitch)") && rateUiSource.includes("media.setPreservesPitch(cielSettings.keepPitchWhenSlowed)") && !rateUiSource.includes("media.setPreservesPitch(true)") && rateUiSource.includes("disabled={disabled}"), "rate preview is handed to EditorShell, bottom speed is disabled/preserved during preview, restored on close, and non-preview pitch preservation follows keepPitchWhenSlowed (D4)");
 // 快捷键作用域：Space 在按钮/滑条上也要映射播放暂停，文字输入与浮层让路。
 const editorKeysMod = await import(pathToFileURL(join(dir, "editorKeybinds.js")).href);
 ok(editorKeysMod.DEFAULT_EDITOR_KEYBINDS.playPause === "Space" && editorKeysMod.matchesBind("Space", "Space") && editorKeysMod.matchesBind("Unidentified", "Space", " ") && editorKeysMod.matchesBind("Unidentified", "Space", "Spacebar") && !editorKeysMod.matchesBind("KeyP", "Space", "p"), "Space binds by code and falls back to legacy key names");
@@ -159,18 +169,30 @@ const reloaded = rid.makeRateId(new Set([g1.id]), 0, parseInt("abc", 36) + 1);
 ok(reloaded.id !== g1.id && reloaded.id.startsWith("ciel-memory-"), "Rate ID remains unique after reload (new timestamp)");
 const repairedRate = rid.repairRateDiffs([{ id: "ciel-memory-1", file: "ciel-memory-1", diff: { file: "ciel-memory-1" }, name: "first" }, { id: "ciel-memory-1", file: "ciel-memory-1", diff: { file: "ciel-memory-1" }, name: "dup" }, { id: "orig.osu", file: "orig.osu", diff: { file: "orig.osu" }, name: "collides" }], new Set(["orig.osu"]), 1700000000000);
 ok(repairedRate.length === 3 && repairedRate[0].id === "ciel-memory-1" && repairedRate[1].id !== "ciel-memory-1" && repairedRate[1].file === repairedRate[1].id && repairedRate[1].diff.file === repairedRate[1].id && repairedRate[2].id.startsWith("ciel-memory-") && new Set(repairedRate.map((x) => x.id)).size === 3 && repairedRate[1].name === "dup", "legacy duplicate/conflicting Rate IDs are repaired while content is kept");
+const rateDraft = (id, name, rate) => ({ id, file: id, diff: { file: id, name }, name, rate });
+const draftA = rateDraft("ciel-memory-a", "Hard 1.50x", 1.5);
+const draftB = rateDraft("ciel-memory-b", "Hard 1.50x", 1.5);
+const draftC = rateDraft("ciel-memory-c", "Insane 1.25x", 1.25);
+const savedRates = [{ file: "saved-1.osu", name: "Renamed 1.50x", rate: 1.5, draftId: "ciel-memory-a" }, { file: "legacy.osu", name: "Insane 1.25x", rate: 1.25 }];
+ok(typeof rid.unsavedRateDrafts === "function" && rid.unsavedRateDrafts([draftA, draftB, draftC], savedRates).map((d) => d.id).join(",") === "ciel-memory-b", "C8: Rate drafts matched by stable draftId stay merged even after a rename; legacy names do not swallow a different draft with the same name+rate");
+ok(typeof rid.unsavedRateDrafts === "function" && rid.unsavedRateDrafts([draftC], [{ file: "legacy.osu", name: "Insane 1.25x", rate: 1.25 }]).length === 0, "C8: legacy Rate drafts without draftId still merge by name+rate");
+// C8 复审阻塞：Rust 扫描的 SongDiff 没有 rate/draftId，保存后的 ciel-rate-<suffix>.osu 文件名要能回认草稿身份。
+ok(typeof rid.unsavedRateDrafts === "function" && rid.unsavedRateDrafts([rateDraft("ciel-memory-abc-1", "Hard 1.50x", 1.5)], [{ file: "ciel-rate-abc-1.osu", name: "Hard 1.50x" }]).length === 0, "C8: a draft saved as ciel-rate-<suffix>.osu is still filtered after a library scan drops rate and draftId");
+ok(typeof rid.unsavedRateDrafts === "function" && rid.unsavedRateDrafts([rateDraft("ciel-memory-abc-2", "Hard 1.50x", 1.5)], [{ file: "ciel-rate-abc-2.osu", name: "Renamed" }]).length === 0, "C8: filename identity filters a renamed draft even when the scanned diff has no rate or draftId");
+ok(typeof rid.unsavedRateDrafts === "function" && rid.unsavedRateDrafts([rateDraft("ciel-memory-abc-3", "Hard 1.50x", 1.5)], [{ file: "ciel-rate-abc-9.osu", name: "Hard 1.50x" }]).length === 1, "C8: filename identity does not filter a different unsaved Rate draft");
 class MemStorage {
   store = new Map();
   failValue = null;
+  ignoreRemove = null;
   get length() { return this.store.size; }
   key(i) { return [...this.store.keys()][i] ?? null; }
   getItem(k) { return this.store.has(k) ? this.store.get(k) : null; }
   setItem(k, v) { if (this.failValue !== null && String(v).includes(this.failValue)) throw new Error("quota"); this.store.set(k, String(v)); }
-  removeItem(k) { this.store.delete(k); }
+  removeItem(k) { if (this.ignoreRemove !== null && String(k).includes(this.ignoreRemove)) return; this.store.delete(k); }
   clear() { this.store.clear(); }
 }
 globalThis.localStorage = new MemStorage();
-const backupFile = async (data) => { const zip = new JSZip(); zip.file("ciel-backup.json", JSON.stringify({ app: "ciel", version: 1, exportedAt: 1, data })); const buf = await zip.generateAsync({ type: "arraybuffer" }); return { arrayBuffer: async () => buf }; };
+const backupFile = async (data) => { const zip = new JSZip(); zip.file("ciel-backup.json", JSON.stringify({ app: "Ciel", version: 1, exportedAt: 1, data })); const buf = await zip.generateAsync({ type: "arraybuffer" }); return { arrayBuffer: async () => buf }; };
 vs.markRecovery("k1", "v1", 123);
 const rec = vs.readRecovery();
 ok(rec && rec.key === "k1" && rec.stamp === "v1", "recovery marker round-trips");
@@ -196,6 +218,9 @@ saved = []; let r1 = await sv.saveEditedSet(mkInput({}), ioOk);
 ok(r1.ok && r1.activeFile === "b.osu" && saved[0].file === "b.osu" && saved[0].text === "B-new-text" && saved.some((w) => w.file === "a.osu" && w.text === "orig-a.osu") && r1.set.diffs.length === 2, "save plan writes active first, keeps sibling, includes both diffs");
 saved = []; let r2 = await sv.saveEditedSet(mkInput({ currentDiff: mkDiff("ciel-memory-new", "Rate"), diffName: "Rate", text: "RATE-TEXT" }), ioOk);
 ok(r2.ok && /^ciel-rate-[0-9a-z]+-\d+\.osu$/.test(r2.activeFile) && !r2.activeFile.startsWith("ciel-memory-") && saved.some((w) => w.file === r2.activeFile && w.text === "RATE-TEXT") && r2.set.diffs.some((d) => d.file === r2.activeFile), "new Rate memory id is mapped to a legal .osu target name and saved explicitly");
+saved = []; let r6 = await sv.saveEditedSet(mkInput({ currentDiff: { ...mkDiff("ciel-memory-abc-7", "Rate"), draftId: "ciel-memory-abc-7" }, diffName: "Rate", text: "RATE-TEXT" }), ioOk);
+const scannedR6 = r6.ok ? r6.set.diffs.map((d) => ({ file: d.file, name: d.name })) : [];
+ok(r6.ok && r6.activeFile === "ciel-rate-abc-7.osu" && r6.set.diffs.some((d) => d.file === "ciel-rate-abc-7.osu" && d.draftId === "ciel-memory-abc-7") && rid.unsavedRateDrafts([rateDraft("ciel-memory-abc-7", "Rate", 1.5)], scannedR6).length === 0, "C8: saveEditedSet keeps the draft suffix in the Rate filename so the draft stays recognisable after a scan-shaped suite drops rate/draftId");
 saved = []; let r3 = await sv.saveEditedSet(mkInput({}), { loadChart: async (_f, file) => { if (file === "a.osu") throw new Error("read fail"); return "x"; }, storeLocalChart: async () => { saved.push(1); } });
 ok(!r3.ok && r3.failedFiles.includes("a.osu") && saved.length === 0, "sibling read failure aborts save plan without writing anything");
 saved = []; let r4 = await sv.saveEditedSet(mkInput({}), { loadChart: async (_f, file) => "orig-" + file, storeLocalChart: async (_fo, file) => { if (file === "a.osu") throw new Error("quota"); saved.push(file); } });
@@ -214,11 +239,33 @@ localStorage.setItem("ciel.a", "old-a");
 localStorage.setItem("ciel.b", "old-b");
 const n1 = await bk.restoreBackup(await backupFile({ "ciel.a": "new-a", "ciel.b": "new-b", "other.x": "ignored" }));
 ok(n1 === 2 && localStorage.getItem("ciel.a") === "new-a" && localStorage.getItem("ciel.b") === "new-b" && localStorage.getItem("other.x") === null, "backup restore writes only ciel.* entries");
+// A14: 完整还原——备份外的 Ciel 键要删掉，非 Ciel 键不动；manifest.app 必须是 Ciel；失败时旧键的删除也要回滚。
 localStorage.setItem("ciel.a", "old-a"); localStorage.setItem("ciel.b", "old-b");
+localStorage.setItem("ciel.stale", "old-stale"); localStorage.setItem("ciel-editor:stale", "old-stale-editor"); localStorage.setItem("other.keep", "keep-me");
+const nReplace = await bk.restoreBackup(await backupFile({ "ciel.a": "only-a" }));
+ok(nReplace === 1 && localStorage.getItem("ciel.a") === "only-a" && localStorage.getItem("ciel.b") === null && localStorage.getItem("ciel.stale") === null && localStorage.getItem("ciel-editor:stale") === null && localStorage.getItem("other.keep") === "keep-me", "A14: backup restore replaces all Ciel entries, removes extra local keys and leaves non-Ciel keys alone");
+const mismatchBackup = async (app, data) => { const zip = new JSZip(); zip.file("ciel-backup.json", JSON.stringify({ app, version: 1, exportedAt: 1, data })); const buf = await zip.generateAsync({ type: "arraybuffer" }); return { arrayBuffer: async () => buf }; };
+let appThrew = false; try { await bk.restoreBackup(await mismatchBackup("OtherApp", { "ciel.a": "intruder" })); } catch { appThrew = true; }
+let appCaseThrew = false; try { await bk.restoreBackup(await mismatchBackup("ciel", { "ciel.a": "intruder" })); } catch { appCaseThrew = true; }
+ok(appThrew && appCaseThrew && localStorage.getItem("ciel.a") === "only-a" && localStorage.getItem("other.keep") === "keep-me", "A14: backup restore rejects manifests whose app is not Ciel without touching local data");
+localStorage.setItem("ciel.a", "old-a"); localStorage.setItem("ciel.b", "old-b"); localStorage.setItem("ciel.stale", "old-stale");
 localStorage.failValue = "new-b";
-let threw = false; try { await bk.restoreBackup(backupFile({ "ciel.a": "new-a", "ciel.b": "new-b" })); } catch { threw = true; }
-ok(threw && localStorage.getItem("ciel.a") === "old-a" && localStorage.getItem("ciel.b") === "old-b", "backup restore rolls back previous keys on write failure");
+let threw = false; try { await bk.restoreBackup(await backupFile({ "ciel.a": "new-a", "ciel.b": "new-b" })); } catch { threw = true; }
+ok(threw && localStorage.getItem("ciel.a") === "old-a" && localStorage.getItem("ciel.b") === "old-b" && localStorage.getItem("ciel.stale") === "old-stale" && localStorage.getItem("other.keep") === "keep-me", "A14: failed full backup restore rolls back writes and keeps stale keys intact");
+// ---- C9：编辑器内嵌设置里的恢复备份/迁移存储要先确认，避免直接 reload/搬移丢掉未保存编辑 ----
+const generalSettingsSrc = readFileSync(root + "main/settings/GeneralSection.tsx", "utf8");
+const settingsPageSrc = readFileSync(root + "main/settings/SettingsPage.tsx", "utf8");
+const settingsI18nSrc = readFileSync(root + "main/settings/i18n.ts", "utf8");
+ok(settingsPageSrc.includes("<GeneralSection settings={settings} update={update} embedded={embedded} onBusyChange={setPageBusy} />") && generalSettingsSrc.includes("isEditorDirty") && (generalSettingsSrc.match(/embedded && isEditorDirty\(\) && !window\.confirm\(ts\("general\.editorDirtyConfirm"\)\)/g) || []).length >= 2 && (settingsI18nSrc.match(/"general\.editorDirtyConfirm"/g) || []).length >= 2, "C9: embedded settings confirm unsaved editor changes before backup restore and storage migration (both paths guarded, copy in zh/en)");
 localStorage.failValue = null;
+// A14: 删除阶段失败（removeItem 没删掉）：已写入的新值和被删旧键都要回滚。
+localStorage.clear();
+localStorage.setItem("ciel.a", "old-a"); localStorage.setItem("ciel.stale", "old-stale"); localStorage.setItem("other.keep", "keep-me");
+localStorage.ignoreRemove = "stale";
+let removeThrew = false; try { await bk.restoreBackup(await backupFile({ "ciel.a": "new-a" })); } catch { removeThrew = true; }
+localStorage.ignoreRemove = null;
+ok(removeThrew && localStorage.getItem("ciel.a") === "old-a" && localStorage.getItem("ciel.stale") === "old-stale" && localStorage.getItem("other.keep") === "keep-me", "A14: a stale-key removal failure rolls back the restored writes and keeps the old keys");
+localStorage.clear();
 let emptyThrew = false; try { await bk.restoreBackup(backupFile({ "other.x": "v" })); } catch { emptyThrew = true; }
 ok(emptyThrew, "backup restore rejects manifest with no ciel.* entries");
 // ---- 持久化仓储：项目索引 / 难度正文 / 备份条目统一走 app/projectRepository.ts ----
@@ -244,7 +291,12 @@ ok(localProjectsText.includes('from "../../app/projectRepository"') && !localPro
 ok(!projectActionsText.includes("setLocalSets((prev)") && projectActionsText.includes("localSetsRef.current"), "local project autosave writes outside React updaters");
 const appSaveText = readFileSync(root + "app/App.tsx", "utf8");
 const shellSaveText = readFileSync(root + "editor/EditorShell.tsx", "utf8");
-ok(appSaveText.includes("await commitLocalProjects(next, writes)") && !appSaveText.includes("ok = saveLocalProjects(next);") && !appSaveText.includes("saveRecentEdits(updated);") && appSaveText.includes("saveRecentEdits(updatedEdits);") && shellSaveText.includes("await onSaveSet(result.set, result.activeFile, result.writes, await openingBase.current?.pending ?? null)"), "explicit save awaits durable commit before exit and recent-edit side effects are outside React updaters");
+ok(appSaveText.includes("await commitLocalProjects(next, writes)") && !appSaveText.includes("ok = saveLocalProjects(next);") && !appSaveText.includes("saveRecentEdits(updated);") && appSaveText.includes("saveRecentEdits(updatedEdits);") && shellSaveText.includes("await onSaveSet(result.set, result.activeFile, result.writes, await openingBase.current?.pending ?? null, suite)"), "explicit save awaits durable commit before exit and recent-edit side effects are outside React updaters");
+// ---- C7：?editor 直达/刷新（songSet=null）时统一以内部 suite 为准：保存整集、草稿键与设计资源、写回判定 ----
+ok(!shellSaveText.includes('suite: songSet ?? { folder: "", diffs: [] }') && !shellSaveText.includes("suiteWithCreatedDiffs(songSet, createdDiffs)") && !shellSaveText.includes("bpmFallback: songSet?.bpm ?? null") && shellSaveText.includes('suite: suite ?? { folder: "", diffs: [] }') && shellSaveText.includes("suiteWithCreatedDiffs(suite, createdDiffs)") && shellSaveText.includes("bpmFallback: suite?.bpm ?? null"), "C7: EditorShell saves via the resolved suite (fallback included) instead of the null songSet, keeping every difficulty");
+ok(shellSaveText.includes("const rateDiffsKey = suite ? STORAGE_PREFIXES.rateDiffs + setKey(suite) : null;") && shellSaveText.includes("const legacyRateDiffsKey = suite && legacyRateDraftsAllowed ? STORAGE_PREFIXES.rateDiffs + suite.folder : null;") && shellSaveText.includes("const persistedDesign = suite?.design ?? null;") && shellSaveText.includes("const persistedAudioUrl = persistedDesign?.audioName && suite?.audio ? suite.audio : null;") && shellSaveText.includes("const persistedBgUrl = persistedDesign?.bgName && suite?.cover ? suite.cover : null;"), "C7: the resolved fallback suite also supplies Rate-draft keys and persisted design assets");
+ok(shellSaveText.includes("await onSaveSet(result.set, result.activeFile, result.writes, await openingBase.current?.pending ?? null, suite)"), "C7: onSaveSet receives the actual suite used for saving so write-back identity is not lost on ?editor");
+ok(appSaveText.includes("const savingSet = activeSet ?? editorSet ?? null;") && appSaveText.includes("resolveWriteBackTarget(savingSet, currentLibraryId, remoteSetsRef.current)") && appSaveText.includes("new Set((savingSet?.diffs ?? []).map((d) => d.file))") && appSaveText.includes("if (isDesktop() && savingSet)"), "C7: App resolves write-back, asset baseline files and library-root refresh from the actual saving suite");
 // ---- 文档历史层：按 doc 分栈的撤销/重做（纯函数） ----
 const dh = await import(pathToFileURL(join(dir, "documentHistory.js")).href);
 const docCollect = await import(pathToFileURL(join(dir, "documentCollect.js")).href);
@@ -272,6 +324,27 @@ const book3 = { a: { past: [{ doc: "a", n: 1 }], future: [] }, b: { past: [{ doc
 dh.clearOtherHistories(book3, "a");
 ok(book3.a?.past.length === 1 && book3.b === undefined, "project-level restore keeps current undo stack and clears stale sibling histories");
 ok(dh.recordUndoSnapshot(book, null) === false && dh.recordUndoSnapshot(book, { doc: "", n: 1 }) === false && dh.undoSnapshot(book, null) === null && dh.redoSnapshot(book, null) === null, "snapshots without a document key are ignored");
+// ---- E4/C6：无变化不入栈；同一字段连续输入合并为一步；清空数字输入不写 0/1 ----
+const dedupBook = dh.createDocumentHistory();
+const dedupSnap = { doc: "d", notes: [{ id: "n1", column: 0, startTime: 1000, isHold: false }], timing: [], preview: 0, patch: undefined };
+ok(dh.recordUndoSnapshot(dedupBook, { ...dedupSnap }) === true && dh.recordUndoSnapshot(dedupBook, { doc: "d", notes: [{ id: "n1", column: 0, startTime: 1000, isHold: false }], timing: [], preview: 0 }) === false && dedupBook.d.past.length === 1, "E4/C6: recording an unchanged snapshot is ignored (including different key order / undefined fields)");
+ok(dh.recordUndoSnapshot(dedupBook, { ...dedupSnap, preview: 500 }) === true && dedupBook.d.past.length === 2, "E4/C6: a changed snapshot is still recorded");
+let coalesceLast = null;
+let coalescePushes = 0;
+for (let i = 0; i < 20; i++) {
+  const at = 1000 + i * 40;
+  if (!dh.withinUndoCoalesceWindow(coalesceLast, "d", "diff:name", at)) { coalescePushes++; coalesceLast = { doc: "d", key: "diff:name", at }; }
+  else coalesceLast = { doc: "d", key: "diff:name", at };
+}
+ok(coalescePushes === 1, "E4/C6: 20 keystrokes in the same field inside the coalesce window become one undo step");
+ok(!dh.withinUndoCoalesceWindow(coalesceLast, "d", "meta:title", 2000) && !dh.withinUndoCoalesceWindow(coalesceLast, "other", "diff:name", 2000) && !dh.withinUndoCoalesceWindow(coalesceLast, "d", "diff:name", 4000) && !dh.withinUndoCoalesceWindow(null, "d", "diff:name", 2000), "E4/C6: undo coalescing resets on another field, another document, after the window or with no previous edit");
+const mspSrc = readFileSync(root + "editor/features/MapSettingsPanel.tsx", "utf8");
+const timingSrc = readFileSync(root + "editor/features/TimingModal.tsx", "utf8");
+const controlsSrc = readFileSync(root + "editor/components/ui/Controls.tsx", "utf8");
+ok(controlsSrc.includes("export function DraftNumberInput(") && /export function DraftNumberInput\([\s\S]*?if \(raw\.trim\(\) === ""\) return;/.test(controlsSrc.slice(controlsSrc.indexOf("export function DraftNumberInput("))), "E4/C6: DraftNumberInput keeps raw text and skips the callback when the field is cleared");
+ok(mspSrc.includes("DraftNumberInput") && !mspSrc.includes("overallDifficulty: Number(e.target.value)") && !mspSrc.includes("hpDrainRate: Number(e.target.value)") && !mspSrc.includes("Math.round(Number(e.target.value))") && mspSrc.includes("onValueChange={(v) => { if (v !== draft.overallDifficulty) onDiffChange?.({ overallDifficulty: v }); }}") && mspSrc.includes("onValueChange={(v) => { if (v !== draft.hpDrainRate) onDiffChange?.({ hpDrainRate: v }); }}"), "E4/C6: map settings numeric fields (OD/HP/keys) use the draft input and never write 0 on clear");
+ok(timingSrc.includes("DraftNumberInput") && !timingSrc.includes("onUpdate({ time: Number(e.target.value) || 0 })") && !timingSrc.includes("Math.max(1, v || 1)") && !timingSrc.includes("clampSv(v || 1)") && timingSrc.includes("v >= 1 && v !== p.bpm") && timingSrc.includes("v > 0 && v !== p.sv") && timingSrc.includes("const v = Math.round(raw); if (v >= 1 && v <= 16 && v !== p.meter)") && timingSrc.includes("const v = Math.round(raw); if (v >= 0 && v <= 100 && v !== p.volume)"), "E4/C6: timing point numeric fields (time/BPM/meter/SV/volume) never write 0ms/1BPM defaults on empty or out-of-range input");
+ok(shellSaveText.includes("withinUndoCoalesceWindow") && shellSaveText.includes('pushUndo("diff:" + Object.keys(patch).sort().join(","))') && shellSaveText.includes('pushUndo("meta:" + Object.keys(patch).sort().join(","))') && /function handleUndo\(\)[\s\S]{0,200}?resetUndoCoalesce\(\)/.test(shellSaveText) && /function handleRedo\(\)[\s\S]{0,200}?resetUndoCoalesce\(\)/.test(shellSaveText) && shellSaveText.includes("pushUndo(timingCoalesceKey(points))"), "E4/C6: EditorShell coalesces meta/diff/timing input edits and resets the window on undo/redo");
 // ---- 多难度文档收集：键必须与 docTag 槽一致；其它难度改动与新建 Rate 必须随保存计划提交 ----
 ok(docCollect.editorDocTag("F", "a.osu") === "F::a.osu::orig" && docCollect.editorDocTag("F", "mem-1", "mem-1") === "F::mem-1::mem-mem-1", "editorDocTag is stable orig/mem key without reload generation");
 const colSuite = { folder: "F", diffs: [mkDiff("a.osu", "A"), mkDiff("b.osu", "B")] };
@@ -283,6 +356,7 @@ const colTiming = [{ id: "tp", time: 1234, uninherited: true, bpm: 180, sv: 1, m
 const colSlots = { stores: colStores, timingEdits: { [colKeyA]: colTiming }, previewEdits: { [colKeyA]: -1 }, mapPatches: { [colKeyA]: { meta: { title: "Other Edited" }, diff: { overallDifficulty: 6.7, keyCount: colBaseChart.keys } } } };
 const createdCol = [{ id: "ciel-memory-x", file: "ciel-memory-x", diff: { ...mkDiff("ciel-memory-x", "1.2x") }, text: src, name: "1.2x", rate: 1.2 }];
 ok(docCollect.suiteWithCreatedDiffs(colSuite,createdCol).diffs.at(-1).rate === 1.2, "saved Rate keeps the source multiplier");
+ok(docCollect.suiteWithCreatedDiffs(colSuite,createdCol).diffs.at(-1).draftId === "ciel-memory-x", "C8: saved Rate difficulty records its origin draftId for later draft filtering");
 const colRaw = src.replace("[Metadata]", "[Events]\n0,0,\"old.jpg\",0,0\n\n[Metadata]");
 const colOut = await docCollect.collectEditedTexts({ suite: colSuite, createdDiffs: createdCol, currentFile: "b.osu", slots: colSlots, loadChart: async (_folder, file) => { if (file === "a.osu") return colRaw; throw new Error("unexpected load " + file); }, assetNames: { audio: "new-audio.mp3", background: "new-bg.jpg" } });
 ok(Object.keys(colOut).sort().join(",") === "a.osu,ciel-memory-x", "collector includes dirty sibling and every created Rate but skips the active difficulty");
@@ -309,6 +383,52 @@ const snapOut = await docCollect.collectEditedTexts({ suite: snapSuite, currentF
 ok(typeof snapOut["b.osu"] === "string" && snapOut["b.osu"].includes("2345,1") && snapOut["b.osu"] !== src, "notes-only restored sibling is serialized into the save plan instead of being skipped as clean");
 ok(shellSaveText.includes("createRestoredEditStore(chartToManiaNotes(plan.base), plan.notes)") && shellSaveText.includes("restoringRef.current = true") && shellSaveText.includes("versions.restoreBusy") && shellSaveText.includes("versions.restoreStale") && !shellSaveText.includes("storesRef.current.set(plan.doc, createEditStore(plan.notes))"), "project snapshot restore baselines siblings on their own chart, locks re-entry, and aborts when edits changed during the async read");
 ok(readFileSync(root + "editor/i18n/zh.ts", "utf8").includes('"versions.restoreStale"') && readFileSync(root + "editor/i18n/en.ts", "utf8").includes('"versions.restoreStale"') && readFileSync(root + "editor/i18n/zh.ts", "utf8").includes("只有当前难度可用撤销返回") && readFileSync(root + "editor/i18n/en.ts", "utf8").includes("only the current difficulty can be undone"), "restore lock/stale copy exists in zh and en and documents the undo scope");
+// ---- C2/C10/C3/C4/D6：map 补丁归一化、设计资源指纹、快照/恢复并发守卫、恢复后清理多余 store/槽位 ----
+const mergeNP = typeof projHelper.mergeNormalizedMapPatch === "function" ? projHelper.mergeNormalizedMapPatch : () => undefined;
+const designFP = typeof projHelper.designAssetFingerprint === "function" ? projHelper.designAssetFingerprint : () => "";
+const guardEq = typeof projHelper.snapshotGuardEqual === "function" ? projHelper.snapshotGuardEqual : () => true;
+const npBaseMeta = { title: "Test Song", artist: "Composer" };
+const npBaseDiff = { name: "Hard", overallDifficulty: 8, hpDrainRate: 7, keyCount: 4, beatmapId: "" };
+ok(mergeNP(null, { meta: { title: "Test Song" }, diff: { name: "Hard" } }, npBaseMeta, npBaseDiff) === null, "C4/D6: a map patch whose fields all equal the baseline yields no slot");
+const np1 = mergeNP(null, { meta: { title: "Renamed", artist: "Composer" }, diff: { overallDifficulty: 8, keyCount: 5 } }, npBaseMeta, npBaseDiff);
+ok(!!np1 && np1.meta.title === "Renamed" && np1.meta.artist === undefined && np1.diff.keyCount === 5 && np1.diff.overallDifficulty === undefined, "C4/D6: only fields that differ from the baseline stay in the slot");
+ok(mergeNP(np1, { meta: { title: "Test Song" }, diff: { keyCount: 4 } }, npBaseMeta, npBaseDiff) === null, "C4/D6: setting fields back to their baseline clears the slot instead of leaving an equal patch");
+const np3 = mergeNP(np1, { meta: { title: undefined }, diff: { beatmapId: "123" } }, npBaseMeta, npBaseDiff);
+ok(!!np3 && np3.meta.title === "Renamed" && np3.diff.keyCount === 5 && np3.diff.beatmapId === "123", "C4/D6: undefined patch entries do not erase earlier edits");
+ok(designFP({ audio: { name: "a.mp3", url: "u1" }, background: null, video: null, backgroundRemoved: false, videoRemoved: false }) !== designFP({ audio: { name: "a.mp3", url: "u2" }, background: null, video: null, backgroundRemoved: false, videoRemoved: false }) && designFP({ audio: null, background: null, video: { name: "v.mp4", url: "u", offsetMs: 0 }, backgroundRemoved: false, videoRemoved: false }) !== designFP({ audio: null, background: null, video: { name: "v.mp4", url: "u", offsetMs: 500 }, backgroundRemoved: false, videoRemoved: false }) && designFP({ audio: null, background: null, video: null, backgroundRemoved: false, videoRemoved: false }) !== designFP({ audio: null, background: null, video: null, backgroundRemoved: true, videoRemoved: false }) && designFP({ audio: null, background: null, video: null, backgroundRemoved: false, videoRemoved: false }) !== designFP({ audio: null, background: null, video: null, backgroundRemoved: false, videoRemoved: true }), "C2/C10: design asset fingerprint covers audio/background/video urls, video offset and both removed flags");
+const gA = { docTag: "F::a.osu::orig", stores: "s1", timing: "t1", preview: "p1", patches: "m1", created: "c1", design: "d1" };
+ok(guardEq(gA, { ...gA }) && !guardEq(gA, { ...gA, design: "d2" }) && !guardEq(gA, { ...gA, stores: "s2" }) && !guardEq(gA, { ...gA, docTag: "x" }) && !guardEq(gA, { ...gA, created: "c2" }), "C2/C10: snapshot guard detects design/store/document/created changes during async snapshot or restore");
+ok(shellSaveText.includes("function currentSnapshotGuard(") && shellSaveText.includes("const startGuard = currentSnapshotGuard();") && shellSaveText.includes("if (!snapshotGuardEqual(startGuard, currentSnapshotGuard())) return null;") && (shellSaveText.match(/snapshotGuardEqual\(startGuard, currentSnapshotGuard\(\)\)/g) || []).length >= 2 && shellSaveText.includes("designAssetFingerprint(") && shellSaveText.includes("designStateRef.current"), "C2/C10: makeSnapshot and restoreSnapshot share the guard (including design assets) and makeSnapshot aborts when the guard changed");
+ok((shellSaveText.match(/snapshotGuardEqual\(startGuard, currentSnapshotGuard\(\)\)/g) || []).length >= 2 && shellSaveText.includes("versions.restoreStale") && shellSaveText.includes("designStateRef"), "C2: restoreSnapshot fingerprint includes design assets and aborts stale restores");
+ok(shellSaveText.includes("storesRef.current.delete(") && shellSaveText.includes("aliveDocs") && shellSaveText.includes("aliveDocs.has(doc)") && shellSaveText.includes("docHistory.clearOtherDocs(docTag)") && shellSaveText.includes("keepOnly(new Set<string>())"), "C3: restoring a snapshot drops EditStore and non-note slots whose created Rate no longer exists, while still clearing other docs' undo history");
+// ---- 复审加强（风险复审第 1 步阻塞项）：C10 guard 不用 revision；D6 旧式恢复删等值槽；共用恢复锁；keepOnly 清 currentRef ----
+const guardStore = new editStoreMod.EditStore([{ id: "n1", column: 0, startTime: 2000, isHold: false }]);
+const guardSig0 = editStoreMod.notesSignature(guardStore.getState().notes);
+const guardRev0 = guardStore.getState().revision;
+guardStore.setTool("mirror"); guardStore.setSelection(new Set(["n1"]));
+ok(guardStore.getState().revision > guardRev0 && editStoreMod.notesSignature(guardStore.getState().notes) === guardSig0, "C10: selection/tool changes bump revision without changing the notes signature used by the snapshot guard");
+guardStore.addNotes([{ id: "n2", column: 1, startTime: 3000, isHold: false }]);
+ok(editStoreMod.notesSignature(guardStore.getState().notes) !== guardSig0, "C10: a note edit during an async sibling read changes the guard signature");
+const shellStoresFpFn = (shellSaveText.match(/function storesFingerprint\(\): string \{[\s\S]*?\n  \}/) || [""])[0];
+ok(shellStoresFpFn.includes("notesSignature(s.getState().notes)") && !shellStoresFpFn.includes("getState().revision"), "C10: storesFingerprint hashes note content instead of revision, so UI selection/tool changes cannot discard a snapshot");
+const shellGuardFn = (shellSaveText.match(/function currentSnapshotGuard\(\): SnapshotGuard \{[\s\S]*?\n  \}/) || [""])[0];
+ok(["docTag", "stores", "timing", "preview", "patches", "created", "design"].every((f) => shellGuardFn.includes(f + ":")) && shellGuardFn.includes("design: designStateRef.current"), "C2/C10: currentSnapshotGuard fills every guard field, including design state");
+const shellLegacyRestore = shellSaveText.slice(shellSaveText.indexOf("if (!entry.project) {"), shellSaveText.indexOf("const project = entry.project;"));
+ok(shellLegacyRestore.includes("snapshotPatchDiffers(chart, parsed)") && shellLegacyRestore.includes("delete next[docTag]") && !shellLegacyRestore.includes("setMapPatches((prev) => ({ ...prev, [docTag]: snapshotMapPatch(parsed) }))"), "D6: legacy single-difficulty snapshot restore also removes the map patch slot when it equals the base chart");
+const shellAliveBlock = shellSaveText.slice(shellSaveText.indexOf("const aliveDocs = new Set<string>();"), shellSaveText.indexOf("setTimingEdits(nextTiming);"));
+ok(shellAliveBlock.includes("aliveDocs.add(editorDocTag(suite.folder, d.file, null))") && shellAliveBlock.includes("aliveDocs.add(editorDocTag(suite.folder, c.file, c.id))") && shellAliveBlock.includes("if (!aliveDocs.has(doc)) delete nextTiming[doc]") && shellAliveBlock.includes("if (!aliveDocs.has(doc)) delete nextPreview[doc]") && shellAliveBlock.includes("if (!aliveDocs.has(doc)) delete nextPatches[doc]") && shellAliveBlock.includes("if (!aliveDocs.has(key)) storesRef.current.delete(key)"), "C3: restore cleanup builds live doc tags from originals plus incoming created Rates and prunes timing/preview/patches/stores by those exact keys");
+const shellMakeSnapFn = shellSaveText.slice(shellSaveText.indexOf("async function makeSnapshot()"), shellSaveText.indexOf("/* 快照恢复的会话锁"));
+ok(shellMakeSnapFn.includes("if (restoringRef.current) return null;"), "C10: makeSnapshot shares the restore lock and returns nothing while a restore is pending");
+const keepBook = { a: { past: [{ doc: "a", n: 1 }], future: [] }, b: { past: [{ doc: "b", n: 2 }], future: [{ doc: "b", n: 3 }] } };
+dh.keepOnlyHistories(keepBook, new Set(["b"]));
+ok(keepBook.a === undefined && keepBook.b.past.length === 1 && keepBook.b.future.length === 1, "C3: keepOnlyHistories drops histories of removed documents and keeps live ones");
+const docHistoryHookText = readFileSync(root + "editor/hooks/useDocumentHistory.ts", "utf8");
+ok(/const keepOnly = \(docs: ReadonlySet<string>\): void => \{[\s\S]*?if \(currentRef\.current && !docs\.has\(currentRef\.current\.doc\)\) currentRef\.current = null;/.test(docHistoryHookText), "C3: keepOnly clears the current snapshot when its document was removed");
+// ---- C8：清理已保存 Rate 草稿要校验 writeJSON；载入时按稳定 draftId 去重（旧数据才回退 name+rate）----
+ok(shellSaveText.includes("unsavedRateDrafts(") && !shellSaveText.includes("filter((c) => !suiteDiffs.some((d) => d.name === c.name && (d.rate ?? 1) === c.rate))"), "C8: EditorShell loads Rate drafts through stable draft identity instead of name+rate-only filtering");
+ok(/if \(!writeJSON\(rateDiffsKey, left\)\)[\s\S]{0,500}?setNotice\(/.test(shellSaveText) && shellSaveText.includes("setCreatedDiffs(left)"), "C8: Rate draft cleanup checks the writeJSON result and keeps the draft with a notice when cleanup fails");
+ok(readFileSync(root + "editor/i18n/zh.ts", "utf8").includes('"shell.rateDraftCleanupFailed"') && readFileSync(root + "editor/i18n/en.ts", "utf8").includes('"shell.rateDraftCleanupFailed"'), "C8: Rate draft cleanup failure notice exists in zh and en");
+ok(shellSaveText.includes("function setNormalizedMapPatch(") && shellSaveText.includes("mergeNormalizedMapPatch<MapSettingsMeta, MapSettingsDiff>(prev[docTag], patch, baseMetaValues, baseDiffValues)") && /function applyMetaPatch\([\s\S]*?setNormalizedMapPatch\(/.test(shellSaveText) && /function applyDiffPatch\([\s\S]*?setNormalizedMapPatch\(/.test(shellSaveText) && /function remapKeyCount\([\s\S]*?setNormalizedMapPatch\(/.test(shellSaveText) && !shellSaveText.includes("return { ...prev, [docTag]: { ...base, meta: { ...base.meta, ...patch } } }; });") && !shellSaveText.includes("return { ...prev, [docTag]: { ...base, diff: { ...base.diff, ...patch } } }; });"), "C4/D6: metadata/diff/key-count patch setters go through mergeNormalizedMapPatch and stop leaving baseline-equal slots");
 // ---- P0-03：来源身份（来源 + 曲库指纹 + folder）统一用于读谱/写回核验与收藏、歌单、版本、星级缓存 ----
 ok(identity.hashLibraryRoot("E:\\Songs\\") === identity.hashLibraryRoot("e:/songs") && identity.hashLibraryRoot("C:/Songs/A") !== identity.hashLibraryRoot("C:/Songs/B") && identity.hashLibraryRoot("") === "", "library root fingerprint normalizes Windows path/case and leaves unknown roots without identity");
 const idBase = mkSuite();
@@ -332,16 +452,16 @@ const idShellSrc = readFileSync(root + "editor/EditorShell.tsx", "utf8");
 const idRatingSrc = readFileSync(root + "editor/useSetRatings.ts", "utf8");
 const idSaveSrc = readFileSync(root + "editor/lib/saveEditedSet.ts", "utf8");
 const idQuerySrc = readFileSync(root + "main/library/query.ts", "utf8");
-ok(idAppSrc.includes("resolveWriteBackTarget(activeSet") && idAppSrc.includes("tagLibrarySets(batch, libraryId)") && idAppSrc.includes("tagLocalSets(loadLocalProjects())") && !idAppSrc.includes("remoteSetsRef.current.find((item) => item.folder === activeSet.folder)") && idAppSrc.includes('source: { kind: "local" }'), "App verifies write-back target by identity, tags scanned/local sets, and stores local copies as local");
+ok(idAppSrc.includes("const savingSet = activeSet ?? editorSet ?? null;") && idAppSrc.includes("resolveWriteBackTarget(savingSet") && idAppSrc.includes("tagLibrarySets(batch, libraryId)") && idAppSrc.includes("tagLocalSets(loadLocalProjects())") && !idAppSrc.includes("remoteSetsRef.current.find((item) => item.folder === activeSet.folder)") && idAppSrc.includes('source: { kind: "local" }'), "App verifies write-back target by identity, tags scanned/local sets, and stores local copies as local");
 ok(idAppSrc.includes("favs.has(key)") && idAppSrc.includes("toggleFavorite(key)") && idAppSrc.includes("migrateLegacyKeys") && idAppSrc.includes("folder={picker.key}") && idAppSrc.includes("setByKey.get(f)") && !idAppSrc.includes("favs.has(s.folder)") && !idAppSrc.includes("favs.has(x.folder)"), "favorites, picker, playlists and legacy migration use scoped identity keys in App");
 ok(idAppSrc.includes("setByKey.get(selected.key)") && idAppSrc.includes("key: targetKey") && idAppSrc.includes("key: localKey") && idAppSrc.includes("source: source.source"), "selection and post-save state are keyed by set identity");
-ok(idShellSrc.includes('"project::" + setKey(suite)') && !idShellSrc.includes('"project::" + suite.folder') && idShellSrc.includes('ratings[setKey(suite) + "::" + item.file]') && !idShellSrc.includes("ratings[suite.folder") && idShellSrc.includes('loadChartFor(suiteSourceKind === "library"') && idShellSrc.includes("STORAGE_PREFIXES.rateDiffs + setKey(songSet)"), "editor reads charts by fixed source, keys versions/ratings/Rate drafts by identity");
+ok(idShellSrc.includes('"project::" + setKey(suite)') && !idShellSrc.includes('"project::" + suite.folder') && idShellSrc.includes('ratings[setKey(suite) + "::" + item.file]') && !idShellSrc.includes("ratings[suite.folder") && idShellSrc.includes('loadChartFor(suiteSourceKind === "library"') && idShellSrc.includes("STORAGE_PREFIXES.rateDiffs + setKey(suite)"), "editor reads charts by fixed source, keys versions/ratings/Rate drafts by identity");
 ok(idRatingSrc.includes("loadChartFor(source") && idRatingSrc.includes("const scope = suite ? setKey(suite)") && idRatingSrc.includes('scope + "::" + d.file') && !idRatingSrc.includes('folder + "::" + d.file'), "set ratings cache and chart reads are scoped by set identity and source");
 ok(idSaveSrc.includes("loadChartFor(input.suite?.source") && !idSaveSrc.includes("io?.loadChart ?? loadChart)"), "save plan reads sibling charts by the opened source instead of local-first loading");
 ok(idQuerySrc.includes("liked.has(setKey(song))") && !idQuerySrc.includes("liked.has(song.folder)"), "liked-only query matches scoped identity keys, so same-name sets stay separate");
 // 复审补丁：旧记录迁移时序、fallback 来源、参考星级 scope、旧 Rate/书签歧义、映射面板来源读取与最近编辑。
 ok(idAppSrc.includes('if (scan !== "ok" || sets.length === 0) return;') && idAppSrc.includes('}, [scan, sets, favs, playlists]);') && idAppSrc.includes("legacyRateDraftsAllowed={!activeSet || sets.filter((s) => s.folder === activeSet.folder).length <= 1}") && idAppSrc.includes("rememberEdit(recentEditsRef.current, targetKey)") && idAppSrc.includes("rememberEdit(recentEditsRef.current, localKey)"), "legacy favorites/playlists wait for a completed library scan; legacy Rate/bookmark fallback is disabled on same-name ambiguity; recent edits use identity keys");
-ok(idShellSrc.includes('import { hashLibraryRoot, setKey, tagLibrarySets } from "../app/setIdentity"') && idShellSrc.includes("tagLibrarySets(list, libraryId)") && idShellSrc.includes("const legacyRateDiffsKey = songSet && legacyRateDraftsAllowed ?") && idShellSrc.includes("useEditorBookmarks(suite, currentDiff, (n) => t(\"shell.defaultBookmark\", { n }), bookmarkIO, legacyRateDraftsAllowed, loadedText)"), "EditorShell fallback library sets carry a library source and legacy Rate drafts/bookmarks are read only when unambiguous");
+ok(idShellSrc.includes('import { hashLibraryRoot, setKey, tagLibrarySets } from "../app/setIdentity"') && idShellSrc.includes("tagLibrarySets(list, libraryId)") && idShellSrc.includes("const legacyRateDiffsKey = suite && legacyRateDraftsAllowed ?") && idShellSrc.includes("useEditorBookmarks(suite, currentDiff, (n) => t(\"shell.defaultBookmark\", { n }), bookmarkIO, legacyRateDraftsAllowed, loadedText)"), "EditorShell fallback library sets carry a library source and legacy Rate drafts/bookmarks are read only when unambiguous");
 const refScopeSrc = readFileSync(root + "editor/lib/referenceDifficulty.ts", "utf8") + readFileSync(root + "editor/hooks/useReferenceMode.ts", "utf8");
 ok(refScopeSrc.includes("scope: setKey(suite)") && refScopeSrc.includes('ratings[scope + "::" + a.file]') && !refScopeSrc.includes('folder + "::"'), "reference candidates read the same set-scoped rating keys that useSetRatings writes");
 const bmSrc = readFileSync(root + "editor/hooks/useEditorBookmarks.ts", "utf8");
@@ -371,7 +491,7 @@ const p04Main = readFileSync(root + "src-tauri/src/main.rs", "utf8");
 const p04Save = readFileSync(root + "editor/lib/saveEditedSet.ts", "utf8");
 const p04Zh = readFileSync(root + "editor/i18n/zh.ts", "utf8");
 const p04En = readFileSync(root + "editor/i18n/en.ts", "utf8");
-ok(p04Shell.includes("|| createdDiffs.length > 0") && p04Shell.includes("!savedIds.has(c.id)") && p04Shell.includes("shell.exitBodyRateLibrary") && p04Shell.includes("shell.exitBodyRateLocal") && p04Shell.includes("d.name === c.name && (d.rate ?? 1) === c.rate"), "creating a Rate marks the document dirty; saved drafts are cleared only after a successful save and already-saved drafts are filtered out; exit dialog names the destination");
+ok(p04Shell.includes("|| createdDiffs.length > 0") && p04Shell.includes("!savedIds.has(c.id)") && p04Shell.includes("shell.exitBodyRateLibrary") && p04Shell.includes("shell.exitBodyRateLocal") && p04Shell.includes("unsavedRateDrafts(list, suiteDiffs)") && p04Shell.includes("if (!writeJSON(rateDiffsKey, left))"), "creating a Rate marks the document dirty; saved drafts are cleared only after a successful save, the cleanup write is checked, and already-saved drafts are filtered out by draft identity; exit dialog names the destination");
 ok(p04Save.includes("makeRateFileName(takenTargets") && p04Save.includes("isMemoryRateId(raw)") && p04Save.includes("const activeFile = active ? targetOf(active.file)"), "save plan maps memory Rate ids to legal target file names instead of leaking ids into writes");
 ok(p04App.includes("isTargetOsuFile(w.file)") && p04App.includes("exclusive: !originalFiles.has(w.file)") && p04App.includes("loadLibraryChart(source.folder, file)") && p04App.includes("const finalActiveFile = rename.get(activeFile) ?? activeFile"), "library write-back probes for existing Rate files, renames on collision, syncs activeFile/saved, and marks new files exclusive");
 const librarySave = readFileSync(root + "src-tauri/src/library_save.rs", "utf8");
@@ -408,6 +528,54 @@ ok(editSrc2.includes("const delay = Math.min(8000, Math.max(0, since + 60000 - D
 const rateSrc = src.replace("[Metadata]", "[Editor]\nBookmarks: 15000, 30000\n\n[Events]\n0,0,\"bg.jpg\",0,0\n2,60000,70000\nVideo,60000,\"v.mp4\"\n\n[Metadata]");
 const rateText = oe.createRateOsuText(rateSrc, [{ id: "n1", column: 0, startTime: 60000, endTime: undefined, isHold: false }], 4, 1.25, "EASY 1.25x");
 ok(rateText.includes("2,48000,56000") && rateText.includes('Video,48000,"v.mp4"') && rateText.includes('0,0,"bg.jpg"') && /Bookmarks:\s*12000,\s*24000/.test(rateText) && rateText.includes("60000") === false && rateText.includes("AudioFilename: a.mp3"), "rate 1.25× rescales a 60s break/video and bookmarks (48s/12s/24s), leaves background untouched, and keeps the original audio reference");
+// A13：带故事板事件（4/5/6）的谱面建 Rate 时，Sprite/command 内部时间、Sample 时间与 Animation frameDelay 同步缩放；T/L 块内相对时间与循环次数不动。
+const sbRateSrc = src.replace("[Metadata]", ["[Events]", '0,0,"bg.jpg",0,0', '4,3,Centre,"sb/sprite.png",320,240', '5,3000,0,"sb/hit.wav",100', 'Sample,4000,0,"sb/hit2.wav",80', '6,3,Centre,"sb/anim.png",320,240,4,100,LoopForever', ' F,0,1000,2000,0,1', ' M,0,1000,2000,0,0,640,480', ' T,0,3000', '  F,0,0,500,0,1', ' L,0,4000,2', '  F,0,0,200,0,1', "", "[Metadata]"].join("\n"));
+const sbRate = oe.createRateOsuText(sbRateSrc, [{ id: "n1", column: 0, startTime: 6000, endTime: undefined, isHold: false }], 4, 1.5, "SB 1.50x");
+ok(sbRate.includes('4,3,Centre,"sb/sprite.png",320,240') && sbRate.includes('5,2000,0,"sb/hit.wav",100') && sbRate.includes('Sample,2667,0,"sb/hit2.wav",80') && sbRate.includes('6,3,Centre,"sb/anim.png",320,240,4,67,LoopForever'), "A13: Rate scaling handles storyboard 4/5/6 (Sprite/Sample/Animation) lines including sample time and animation frame delay");
+ok(sbRate.includes(" F,0,667,1333,0,1") && sbRate.includes(" M,0,667,1333,0,0,640,480") && sbRate.includes(" T,0,2000") && sbRate.includes(" L,0,2667,2") && sbRate.includes("  F,0,0,500,0,1") && sbRate.includes("  F,0,0,200,0,1"), "A13: absolute Sprite/command times scale with the Rate while trigger/loop nested relative times and loop counts stay intact");
+// A16：chartToOsuText 的时序红线/绿线按时间合并排序（同刻红线在前）；导出后解析不再重排。
+const ordChart = { title: "T", artist: "A", creator: "M", version: "V", keys: 4, bpm: 120, offset: 0, notes: [{ column: 0, start: 2500 }], timings: [{ time: 1000, bpm: 180 }, { time: 500, bpm: 120 }], svs: [{ time: 1000, sv: 0.25 }, { time: 200, sv: 2 }, { time: 500, sv: 0.5 }] };
+const ordText = cv.chartToOsuText(ordChart);
+const timingBody = ordText.slice(ordText.indexOf("[TimingPoints]"), ordText.indexOf("[HitObjects]"));
+const tp200 = timingBody.indexOf("200,-50,");
+const tp500r = timingBody.indexOf("500,500,");
+const tp500g = timingBody.indexOf("500,-200,");
+const tp1000r = timingBody.indexOf("1000,333.3333333333333,");
+const tp1000g = timingBody.indexOf("1000,-400,");
+ok(tp200 >= 0 && tp200 < tp500r && tp500r < tp500g && tp500g < tp1000r && tp1000r < tp1000g, "A16: chartToOsuText writes red/green timing lines merged in time order (red first at equal time)");
+const ordBack = cv.parseOsuChart(ordText);
+ok(ordBack.timings.map((t) => Math.round(t.time)).join(",") === "500,1000" && ordBack.svs.map((t) => Math.round(t.time)).join(",") === "200,500,1000", "A16: parsing the exported text preserves the emitted timing order (no reordering on round-trip)");
+// A16: single fallback red line is still emitted when no red timings exist.
+const ordFallback = cv.chartToOsuText({ ...ordChart, timings: [], offset: 250 });
+ok(ordFallback.includes("250,500,4,1,0,100,1,0") && ordFallback.includes("200,-50,"), "A16: fallback red line merges with SV lines by time when timings are absent");
+// ---- A11: 压缩包解压上限、缺资源不回退唯一资源、Quaver 资源名去引号 ----
+const zg = await import(pathToFileURL(join(dir, "zipGuards.js")).href);
+ok(zg.unquoteAssetName(' "song.mp3" ') === "song.mp3" && zg.unquoteAssetName("'bg.jpg'") === "bg.jpg" && zg.unquoteAssetName("plain.ogg") === "plain.ogg", "A11: Quaver asset names are unquoted before lookup");
+const zipAssetFiles = [{ name: "a.osu" }, { name: "maps/a2.osu" }, { name: "audio/a.mp3" }, { name: "audio/b.mp3" }, { name: "img/x.png" }, { name: "maps/img/y.png" }];
+const zipByPath = new Map(zipAssetFiles.map((f) => [f.name.toLowerCase(), f]));
+const zipBase = new Map();
+for (const f of zipAssetFiles) { const b = f.name.split("/").pop().toLowerCase(); const prev = zipBase.get(b); zipBase.set(b, { entry: f, count: (prev?.count ?? 0) + 1 }); }
+const zipUnique = (b) => { const hit = zipBase.get(b); return hit && hit.count === 1 ? hit.entry : undefined; };
+ok(zg.findZipAssetEntry('"audio/a.mp3"', "a.osu", zipByPath, zipUnique)?.name === "audio/a.mp3" && zg.findZipAssetEntry("b.mp3", "a.osu", zipByPath, zipUnique)?.name === "audio/b.mp3" && zg.findZipAssetEntry("maps/img/y.png", "a.osu", zipByPath, zipUnique)?.name === "maps/img/y.png", "A11: zip assets resolve quoted names, unique base names and relative paths");
+ok(zg.findZipAssetEntry("y.png", "maps/a2.osu", zipByPath, zipUnique)?.name === "maps/img/y.png", "A11: assets resolve relative to the chart's own folder");
+ok(zg.findZipAssetEntry("missing.mp3", "a.osu", zipByPath, zipUnique) === undefined && zg.findZipAssetEntry("", "a.osu", zipByPath, zipUnique) === undefined && zg.findZipAssetEntry("x.png", "a.osu", zipByPath, zipUnique)?.name === "img/x.png", "A11: a missing declared asset never falls back to the archive's only/other audio or image");
+// 复审场景：包里只有一个 b.mp3，A 谱面声明缺失的 a.mp3 不能挂上 b.mp3。
+const oneAudioPath = new Map([["a.osu", { name: "A.osu" }], ["b.osu", { name: "B.osu" }], ["b.mp3", { name: "b.mp3" }]]);
+const oneAudioUnique = (b) => { const hit = oneAudioPath.get(b + ".mp3"); return hit; };
+ok(zg.findZipAssetEntry("a.mp3", "A.osu", oneAudioPath, oneAudioUnique) === undefined && zg.findZipAssetEntry("b.mp3", "B.osu", oneAudioPath, oneAudioUnique)?.name === "b.mp3", "A11: chart A missing its audio does not borrow chart B's only audio in the same archive");
+const zipLimit = zg.ZIP_LIMITS;
+ok(zipLimit.entries > 0 && zg.inspectZipArchive([{ name: "a.osu", _data: { uncompressedSize: 10 } }, { name: "b.mp3", _data: { uncompressedSize: 20 } }]).error === null, "A11: small zip archives pass the guard");
+const zipMany = Array.from({ length: zipLimit.entries + 1 }, (_, i) => ({ name: "f" + i + ".osu", _data: { uncompressedSize: 1 } }));
+ok(zg.inspectZipArchive(zipMany).error === "too-many-entries", "A11: zip archives over the entry limit are rejected");
+ok(zg.inspectZipArchive([{ name: "a", _data: { uncompressedSize: zipLimit.entryBytes + 1 } }]).error === "entry-too-large", "A11: a single oversized zip entry is rejected");
+const zipTotal = Array.from({ length: Math.ceil(zipLimit.totalBytes / zipLimit.entryBytes) + 1 }, (_, i) => ({ name: "big" + i + ".bin", _data: { uncompressedSize: zipLimit.entryBytes } }));
+ok(zg.inspectZipArchive(zipTotal).error === "too-large", "A11: an archive whose uncompressed content exceeds the total limit is rejected");
+ok(zg.inspectZipArchive([{ name: "a/b/c", _data: { uncompressedSize: 1 } }], { ...zipLimit, pathDepth: 2 }).error === "path-too-deep" && zg.inspectZipArchive([{ name: "abcdef", _data: { uncompressedSize: 1 } }], { ...zipLimit, nameLength: 3 }).error === "name-too-long", "A11: zip path nesting and entry name length limits are enforced");
+const guardZip = await JSZip.loadAsync(await (async () => { const z = new JSZip(); z.file("a.osu", "x"); z.file("dir/b.osu", "y"); return z.generateAsync({ type: "nodebuffer" }); })());
+ok(zg.inspectZipArchive(Object.values(guardZip.files)).error === null && zg.inspectZipArchive(Object.values(guardZip.files)).files === 2 && zg.inspectZipArchive(Object.values(guardZip.files), { ...zipLimit, entries: 1 }).error === "too-many-entries", "A11: guard inspects real JSZip archives and counts non-directory entries");
+const projectActionsSrc2 = readFileSync(root + "main/mapping/useProjectActions.ts", "utf8");
+ok(projectActionsSrc2.includes("inspectZipArchive(Object.values(zip.files)).error") && projectActionsSrc2.includes("findZipAssetEntry(name, chartEntryName, byPath, uniqueByBase)") && !projectActionsSrc2.includes("uniqueAudio") && !projectActionsSrc2.includes("uniqueImage") && projectActionsSrc2.includes("unquoteAssetName(field(rawText, \"AudioFile\"))") && projectActionsSrc2.includes("unquoteAssetName(rawText.match("), "A11: zip import enforces guard limits, never falls back to a unique archive asset, and unquotes Quaver asset names");
+ok(readFileSync(root + "app/i18n.ts", "utf8").includes("error.importZipRejected"), "A11: oversized-archive rejection message exists in the app dictionary");
 const duplicateRate = oe.rateDifficultyName("EASY 1.20x", 1.5, ["EASY 1.50x"]);
 ok(duplicateRate === "EASY 1.50x (2)" && railLabels.railDifficultyLabelParts(duplicateRate).suffix === "1.50x (2)" && railLabels.railDifficultyLabelParts("Long Name [1.25x Rate]").name === "Long Name", "rate duplicates and legacy names keep visible suffixes");
 ok(oe.rateDifficultyName("EASY 1.20x", 1.5) === "EASY 1.50x" && oe.rateDifficultyName("EASY", 1.02459) === "EASY 1.02x", "cumulative Rate naming strips the previous suffix and uses the effective multiplier");
@@ -418,7 +586,7 @@ ok(ratePanelSrc.includes("applyRate(value / baseBpm, false)") && !ratePanelSrc.i
 ok(vZh.includes('"rate.audioWarning"') && vEn.includes('"rate.audioWarning"') && readFileSync(root + "editor/osuEdit.ts", "utf8").includes("scaleRateEventsAndBookmarks(text, eol, safeRate)"), "Rate audio/event copy exists in zh/en and createRateOsuText scales events/bookmarks");
 // ---- P1-09：压缩包原生 .osu 保留原文 + 模式校验 + 资源路径优先 ----
 const projActionsSrc = readFileSync(root + "main/mapping/useProjectActions.ts", "utf8");
-ok(projActionsSrc.includes("const parsed = parseOsuFile(entry.name, rawText);") && projActionsSrc.includes("text: rawText") && projActionsSrc.includes("entry = byPath.get(rel) ?? uniqueByBase(baseNameOf(clean));") && projActionsSrc.includes("return hit && hit.count === 1 ? hit.entry : undefined;") && !projActionsSrc.includes("parseOsuChart(rawText)"), "zip import keeps native .osu text verbatim with mania-only validation and resolves assets by relative path before a unique base-name fallback");
+ok(projActionsSrc.includes("const parsed = parseOsuFile(entry.name, rawText);") && projActionsSrc.includes("text: rawText") && projActionsSrc.includes("findZipAssetEntry(name, chartEntryName, byPath, uniqueByBase)") && projActionsSrc.includes("return hit && hit.count === 1 ? hit.entry : undefined;") && !projActionsSrc.includes("parseOsuChart(rawText)"), "zip import keeps native .osu text verbatim with mania-only validation and resolves assets by relative path before a unique base-name fallback");
 // ---- P1-11（前端部分）：设计读取按类型取消旧请求并提示失败；视频偏移可为负 ----
 const { presentationOrder } = await import(pathToFileURL(join(dir, "avcOrder.js")).href);
 // Progressive AVC, 4 frame-number bits and 6 POC bits, decode sequence I P B.
@@ -532,6 +700,22 @@ const nestedZip = await JSZip.loadAsync(await lastExportedZip.arrayBuffer());
 ok(!nestedMissing.length && ["audio/song.mp3","images/bg.jpg","a/hit.wav","b/hit.wav"].every(path => nestedZip.file(path)), "OSZ keeps relative paths and distinct sample directories");
 const missingOnly = await chartExport.exportChartText("osz", oszChart, "Export Song", "Hard", {});
 ok(missingOnly.join(",") === "song.mp3,bg.jpg,clip.mp4", "OSZ export reports referenced missing audio/background/video from saved chart text");
+// A18: 非 osu 来源（SM/Quaver/Malody 经 chartToOsuText 转出，没有 [Events]）导出 .osz 时补 [Events] 背景并打包；缺背景时 missing 可见。
+const nonOsuText = ["osu file format v14", "", "[General]", "AudioFilename: audio.mp3", "PreviewTime: -1", "Mode: 3", "", "[Metadata]", "Title:NonOsu", "Artist:A", "Creator:M", "Version:Hard", "", "[Difficulty]", "HPDrainRate:8", "CircleSize:4", "OverallDifficulty:8", "", "[TimingPoints]", "0,500,4,1,0,100,1,0", "", "[HitObjects]", "64,192,1000,1,0,0:0:0:0:"].join("\n");
+const nonOsuMissing = await chartExport.exportChartText("osz", nonOsuText, "NonOsu", "Hard", { audioUrl: "data:audio/mpeg;base64,QUFB", bgUrl: "data:image/jpeg;base64,QkJC", bgName: "cover.jpeg" });
+const nonOsuZip = await JSZip.loadAsync(await lastExportedZip.arrayBuffer());
+const nonOsuOsu = await nonOsuZip.file("Hard.osu").async("string");
+ok(!nonOsuMissing.length && nonOsuOsu.includes("[Events]") && nonOsuOsu.includes('0,0,"cover.jpeg",0,0') && nonOsuZip.file("cover.jpeg") !== null && Array.from(await nonOsuZip.file("cover.jpeg").async("uint8array")).join(",") === "66,66,66" && Array.from(await nonOsuZip.file("audio.mp3").async("uint8array")).join(",") === "65,65,65", "A18: exporting a converted non-osu chart as .osz injects an [Events] background reference and packages both background and audio");
+const nonOsuNoName = await chartExport.exportChartText("osz", nonOsuText, "NonOsu", "Hard", { audioUrl: "data:audio/mpeg;base64,QUFB", bgUrl: "data:image/jpeg;base64,QkJC" });
+const nonOsuNoNameZip = await JSZip.loadAsync(await lastExportedZip.arrayBuffer());
+const nonOsuNoNameOsu = await nonOsuNoNameZip.file("Hard.osu").async("string");
+ok(!nonOsuNoName.length && nonOsuNoNameOsu.includes('0,0,"background.jpg",0,0') && nonOsuNoNameZip.file("background.jpg") !== null, "A18: an unnamed non-osu background gets a stable default filename derived from its image type");
+const nonOsuBgMissing = await chartExport.exportChartText("osz", nonOsuText, "NonOsu", "Hard", { audioUrl: "data:audio/mpeg;base64,QUFB", bgUrl: null, bgName: "cover.jpeg" });
+const nonOsuBgMissingZip = await JSZip.loadAsync(await lastExportedZip.arrayBuffer());
+const nonOsuBgMissingOsu = await nonOsuBgMissingZip.file("Hard.osu").async("string");
+ok(nonOsuBgMissing.includes("cover.jpeg") && nonOsuBgMissingOsu.includes('0,0,"cover.jpeg",0,0') && nonOsuBgMissingZip.file("cover.jpeg") === null, "A18: a non-osu background that could not be fetched is referenced in [Events] and reported as missing");
+const a18Shell = readFileSync(root + "editor/EditorShell.tsx", "utf8");
+ok(a18Shell.includes("bgName: designBg?.name ?? suite?.design?.bgName ?? null"), "A18: EditorShell passes the design background name to .osz export");
 URL.createObjectURL = origCreate; URL.revokeObjectURL = origRevoke; globalThis.window = origWindow; globalThis.document = origDocument; globalThis.fetch = origFetch;
 ok([0, 1, 2, 3, 4, 5, 6].map((c) => keyMap.remapColumn(c, 7, 4)).join(",") === "0,0,1,2,2,3,3", "remapColumn 7K->4K folds outer columns to nearest targets");
 const editorHistoryText = readFileSync(root + "editor/EditorShell.tsx", "utf8");
@@ -545,7 +729,8 @@ ok(guardText.includes('new CustomEvent("ciel:editor-exit-request"') && guardText
 // P0-01 退出保护按项目级脏状态拦截：当前难度未就绪（editStore 为 null）时也不能放行；当前文档不可用时保存不得清理恢复标记或退出。
 ok((editorHistoryText.match(/if \(documentDirty\) \{ setExitPrompt\(true\); return; \}/g) || []).length === 2 && !editorHistoryText.includes("documentDirty && editStore"), "back/Esc and desktop close both prompt on project-level dirty state even while the current difficulty is unavailable");
 const saveExitBlock = editorHistoryText.slice(editorHistoryText.indexOf("async function saveAndExit"), editorHistoryText.indexOf("function togglePlayback"));
-ok(saveExitBlock.includes("shell.saveCurrentUnavailable") && saveExitBlock.includes("clearRecovery(versionStoreKey ?? undefined)") && saveExitBlock.indexOf("shell.saveCurrentUnavailable") < saveExitBlock.indexOf("clearRecovery(versionStoreKey ?? undefined)"), "an unavailable current difficulty explains itself, returns before clearing recovery, and never claims a save");
+const finishExitFn = editorHistoryText.slice(editorHistoryText.indexOf("function finishSavedExit"), editorHistoryText.indexOf("function leaveEditor"));
+ok(saveExitBlock.includes("shell.saveCurrentUnavailable") && saveExitBlock.includes("finishSavedExit();") && !saveExitBlock.includes("clearRecovery(versionStoreKey ?? undefined)") && saveExitBlock.indexOf("shell.saveCurrentUnavailable") < saveExitBlock.indexOf("finishSavedExit();") && finishExitFn.includes("clearRecovery(versionStoreKey ?? undefined)"), "an unavailable current difficulty explains itself, returns before clearing recovery, and never claims a save");
 ok(readFileSync(root + "editor/i18n/zh.ts", "utf8").includes('"shell.saveCurrentUnavailable"') && readFileSync(root + "editor/i18n/en.ts", "utf8").includes('"shell.saveCurrentUnavailable"'), "saveCurrentUnavailable copy exists in zh and en");
 // 桌面窗口装饰改用 tauri-plugin-frame（原生命中区，不再自绘标题栏）
 const cargoText = readFileSync(root + "src-tauri/Cargo.toml", "utf8");
@@ -716,14 +901,194 @@ ok(recovered.readStorage(chartKey) === batch[0][1] && !recovered.writeStorage("c
 db.delete("ciel_data.txn.previous");
 const broken = await freshStore("broken");
 ok(!broken.writeStorage("ciel.language","en") && db.get(currentKey)==="{bad", "no valid generation prevents writes");
+// A14: Web 批量提交支持同事务删除键（成功与失败回滚）；用独立 writer + 清空 db，避免干扰上面的代际状态测试。
+for (const k of [...db.keys()]) db.delete(k);
+const webRmWriter = await freshStore("rm-writer");
+webRmWriter.writeStorage("ciel.a", "v1"); webRmWriter.writeStorage("ciel.stale", "old-stale");
+const webRmOk = await webRmWriter.commitEntries([["ciel.a", "v2"]], ["ciel.stale"]);
+const webRmReader = await freshStore("rm-reader");
+ok(webRmOk && webRmReader.readStorage("ciel.a") === "v2" && webRmReader.readStorage("ciel.stale") === null && webRmWriter.readStorage("ciel.stale") === null, "A14: commitEntries removes stale keys atomically in the Web batch");
+webRmWriter.writeStorage("ciel.a", "v1"); webRmWriter.writeStorage("ciel.stale", "old-stale");
+localStorage.setItem = (k,v) => { if (k === "ciel_data.txn.manifest") throw Error("simulated quota"); put(k,v); };
+const webRmFail = await webRmWriter.commitEntries([["ciel.a", "v2"]], ["ciel.stale"]);
+localStorage.setItem = put;
+const webRmAfterFail = await freshStore("rm-reader-after-fail");
+ok(!webRmFail && webRmWriter.readStorage("ciel.a") === "v1" && webRmWriter.readStorage("ciel.stale") === "old-stale" && webRmAfterFail.readStorage("ciel.a") === "v1" && webRmAfterFail.readStorage("ciel.stale") === "old-stale", "A14: a failed Web commit with removeKeys rolls back both writes and removals");
+// ---- B11：Web 多键批量事务（一次提交/整批回滚）与 B12：配额临界先腾旧代再写新代 ----
+// 此时尚未 restore，先把测试切回 Web 模式的 MemStorage（带 failValue/store 能力）。
+globalThis.localStorage = oldStorage;
+globalThis.localStorage.clear();
+for (const k of [...db.keys()]) db.delete(k);
+const b11 = await freshStore("b11-batch");
+const rawSet11 = localStorage.setItem;
+let setCalls11 = 0;
+localStorage.setItem = (k, v) => { setCalls11++; rawSet11.call(localStorage, k, v); };
+b11.writeStorage("ciel.a", "1"); b11.writeStorage("ciel.b", "2");
+const separateCalls = setCalls11;
+setCalls11 = 0;
+const b11ok = b11.batchStorage(() => { b11.writeStorage("ciel.a", "3"); b11.writeStorage("ciel.b", "4"); });
+const batchCalls = setCalls11;
+localStorage.setItem = rawSet11;
+ok(b11ok && batchCalls < separateCalls && b11.readStorage("ciel.a") === "3" && b11.readStorage("ciel.b") === "4" && (await freshStore("b11-reader")).readStorage("ciel.b") === "4", "B11: batchStorage commits multiple Web keys in one publish instead of per-key generations (" + batchCalls + " vs " + separateCalls + " setItem)");
+b11.writeStorage("ciel.a", "keep-a"); b11.writeStorage("ciel.b", "keep-b");
+localStorage.failValue = "rollback-me";
+const b11fail = b11.batchStorage(() => { b11.writeStorage("ciel.a", "rollback-me"); b11.writeStorage("ciel.b", "changed-b"); });
+localStorage.failValue = null;
+const b11realFail = b11.batchStorage(() => { b11.writeStorage("ciel.a", "rollback-me"); return false; });
+ok(!b11fail && b11.readStorage("ciel.a") === "keep-a" && b11.readStorage("ciel.b") === "keep-b", "B11: a failed Web batch commit rolls every touched key back");
+ok(!b11realFail && b11.readStorage("ciel.a") === "keep-a", "B11: a mutator returning false rolls the whole batch back without publishing");
+// B12：构造容量上限，新代只在腾掉退休 key 后才能写下
+for (const k of [...db.keys()]) db.delete(k);
+const b12 = await freshStore("b12-quota");
+b12.writeStorage("ciel.big", "A".repeat(8000));
+b12.writeStorage("ciel.big", "tiny"); // 让含大值的上一代 key 成为退休 key（只在 PREVIOUS 后备中）
+const rawSet12 = localStorage.setItem;
+let quotaCap12 = Infinity;
+const usedBytes12 = () => { let n = 0; for (const [k, v] of localStorage.store) n += k.length + v.length; return n; };
+localStorage.setItem = (k, v) => {
+  const prev = localStorage.store.get(k);
+  const before = prev !== undefined ? k.length + prev.length : 0;
+  const after = k.length + String(v).length;
+  if (quotaCap12 !== Infinity && usedBytes12() - before + after > quotaCap12) { const err = new Error("quota"); err.name = "QuotaExceededError"; throw err; }
+  rawSet12.call(localStorage, k, v);
+};
+const totalBefore12 = usedBytes12();
+const cap12 = totalBefore12 + 100;
+quotaCap12 = cap12;
+const b12ok = b12.writeStorage("ciel.small", "x".repeat(200));
+quotaCap12 = Infinity;
+localStorage.setItem = rawSet12;
+const b12reader = await freshStore("b12-reader");
+ok(b12ok && b12.readStorage("ciel.big") === "tiny" && b12.readStorage("ciel.small") === "x".repeat(200) && b12reader.readStorage("ciel.big") === "tiny" && b12reader.readStorage("ciel.small") === "x".repeat(200), "B12: at quota-critical capacity the retired old-generation key is evicted first so the new generation commits");
+// ---- 复审回归：legacy 批量事务不读写分裂；resetCielSettings 失败保留旧设置 ----
+{
+  const priorLocalStorage = globalThis.localStorage;
+  esbuild.buildSync({
+    stdin: { contents: 'export * as storage from "./app/storage.ts";\nexport * as settings from "./shared/settings.ts";', resolveDir: root, loader: "ts" },
+    bundle: true, format: "esm", platform: "node", outfile: join(dir, "settingsHarness.js"), logLevel: "silent",
+  });
+  const harnessUrl = pathToFileURL(join(dir, "settingsHarness.js")).href;
+  try {
+    globalThis.localStorage = new MemStorage();
+    const legacy = await import(harnessUrl + "?legacy");
+    globalThis.localStorage.setItem("ciel.a", "1");
+    globalThis.localStorage.setItem("ciel.b", "2");
+    const legacyBatchOk = legacy.storage.batchStorage(() => {
+      legacy.storage.writeStorage("ciel.a", "3");
+      legacy.storage.removeStorage("ciel.b");
+    });
+    ok(legacyBatchOk && legacy.storage.readStorage("ciel.a") === "3" && legacy.storage.readStorage("ciel.b") === null
+      && globalThis.localStorage.getItem("ciel.a") === "3" && globalThis.localStorage.getItem("ciel.b") === null,
+      "review: batchStorage in legacy localStorage mode writes through to localStorage (no store/localStorage split)");
+    globalThis.localStorage.setItem("ciel.a", "keep-a");
+    globalThis.localStorage.setItem("ciel.b", "keep-b");
+    const legacyRemove = globalThis.localStorage.removeItem.bind(globalThis.localStorage);
+    globalThis.localStorage.removeItem = (key) => { if (key === "ciel.b") throw new Error("denied"); legacyRemove(key); };
+    const legacyFail = legacy.storage.batchStorage(() => {
+      const removedA = legacy.storage.removeStorage("ciel.a");
+      const removedB = legacy.storage.removeStorage("ciel.b");
+      return removedA && removedB;
+    });
+    globalThis.localStorage.removeItem = legacyRemove;
+    ok(!legacyFail && globalThis.localStorage.getItem("ciel.a") === "keep-a" && globalThis.localStorage.getItem("ciel.b") === "keep-b",
+      "review: a failed legacy localStorage batch rolls back the already-removed keys");
+
+    globalThis.localStorage = new MemStorage();
+    const webReset = await import(harnessUrl + "?web-reset");
+    await webReset.storage.initDesktopStorage();
+    webReset.settings.updateCielSettings({ uiScale: 1.25 });
+    const persistedBefore = globalThis.localStorage.getItem("ciel_data.txn.manifest");
+    const rawSet = globalThis.localStorage.setItem.bind(globalThis.localStorage);
+    globalThis.localStorage.setItem = () => { throw new Error("quota"); };
+    const failedReset = webReset.settings.resetCielSettings();
+    globalThis.localStorage.setItem = rawSet;
+    const webReadBack = await import(harnessUrl + "?web-reset-reader");
+    await webReadBack.storage.initDesktopStorage();
+    ok(failedReset.ok === false && failedReset.settings.uiScale === 1.25 && webReset.settings.getCielSettings().uiScale === 1.25
+      && webReadBack.settings.getCielSettings().uiScale === 1.25 && globalThis.localStorage.getItem("ciel_data.txn.manifest") === persistedBefore,
+      "review: a failed Web publish during reset keeps the old settings in memory and on disk");
+    const defaults = webReset.settings.defaultCielSettings();
+    const resetOk = webReset.settings.resetCielSettings();
+    const webResetReader = await import(harnessUrl + "?web-reset-after");
+    await webResetReader.storage.initDesktopStorage();
+    ok(resetOk.ok === true && resetOk.settings.uiScale === defaults.uiScale && webReset.settings.getCielSettings().uiScale === defaults.uiScale
+      && webResetReader.settings.getCielSettings().uiScale === defaults.uiScale,
+      "review: resetCielSettings succeeds again once storage can publish and persists defaults");
+
+    globalThis.localStorage = new MemStorage();
+    const blockedReset = await import(harnessUrl + "?blocked-reset");
+    blockedReset.settings.updateCielSettings({ uiScale: 1.3 });
+    const oldSettingsRaw = globalThis.localStorage.getItem("ciel.settings.v1");
+    globalThis.localStorage.setItem("ciel_data.txn.manifest", "{broken");
+    await blockedReset.storage.initDesktopStorage();
+    const blockedResult = blockedReset.settings.resetCielSettings();
+    ok(blockedReset.storage.isStorageReadOnly() && blockedResult.ok === false
+      && blockedReset.settings.getCielSettings().uiScale === 1.3
+      && globalThis.localStorage.getItem("ciel.settings.v1") === oldSettingsRaw,
+      "review: blocked (read-only) storage keeps current settings and disk untouched when reset is requested");
+  } finally {
+    globalThis.localStorage = priorLocalStorage;
+  }
+}
+for (const k of [...db.keys()]) db.delete(k);
 globalThis.localStorage = oldStorage;
 globalThis.window = fakeDesktopWindow;
-for (const reason of ["store-pointer", "store-unavailable", "store-migration", "store-format", "store-backup"]) {
+for (const reason of ["store-pointer", "store-unavailable", "store-migration", "store-format"]) {
   const commands = [];
   globalThis.__TAURI_INTERNALS__ = { invoke: async cmd => { commands.push(cmd); throw reason + ":X:/example"; } };
   const failure = await freshStore(reason).then(() => null, e => e.message);
   ok(failure === reason + ":X:/example" && commands.join() === "ciel_store_load", reason + " stops desktop boot before first-run import");
 }
+// G2: 升级前备份失败不再中止启动：Rust 仍返回已读数据 + backupError，前端进入只读并可导出。
+const roFiles = {};
+for (const path of storeLayout.STORAGE_LAYOUT_FILES) roFiles[path] = "{}";
+roFiles["meta.json"] = JSON.stringify({ app: "Ciel", schemaVersion: storeLayout.STORE_SCHEMA_VERSION });
+roFiles["editor/bookmarks.json"] = JSON.stringify({ documents: {} });
+roFiles["editor/versions.json"] = JSON.stringify({ documents: {} });
+roFiles["editor/rate-diffs.json"] = JSON.stringify({ folders: {} });
+roFiles["extra/entries.json"] = JSON.stringify({ entries: { "ciel.favs": "[\"A\"]" } });
+roFiles["library/charts.json"] = JSON.stringify({ documents: {} });
+roFiles["library/projects.json"] = JSON.stringify({ sets: [] });
+globalThis.__TAURI_INTERNALS__ = { invoke: async (cmd) => { if (cmd === "ciel_store_load") return { files: roFiles, legacy: null, generation: "", backupError: "store-backup:X:/example/upgrade-backups/before-x" }; throw new Error("unexpected " + cmd); } };
+const roStore = await freshStore("backup-readonly");
+ok(roStore.isFileStorageEnabled() && roStore.storageWarning().includes("只读") && !roStore.writeStorage("ciel.favs", "[]") && !roStore.writeJSON("ciel.favs", ["x"]) && !await roStore.commitEntries([["ciel.favs", "[]"]]), "G2: a failed upgrade backup boots read-only with a warning; reads stay available while writes are refused without touching disk");
+ok(roStore.readStorage("ciel.favs") === "[\"A\"]" && roStore.listStorageEntries().some((entry) => entry.key === "ciel.favs" && entry.value === "[\"A\"]"), "G2: read-only boot exposes the loaded store to backup export");
+// B10: 桌面 external-change 后不再永久锁死：写入暂停/内存数据仍可读出导出；重新载入磁盘数据可恢复保存。
+const b10Base = {};
+for (const path of storeLayout.STORAGE_LAYOUT_FILES) b10Base[path] = "{}";
+b10Base["meta.json"] = JSON.stringify({ app: "Ciel", schemaVersion: storeLayout.STORE_SCHEMA_VERSION });
+b10Base["editor/bookmarks.json"] = JSON.stringify({ documents: {} });
+b10Base["editor/versions.json"] = JSON.stringify({ documents: {} });
+b10Base["editor/rate-diffs.json"] = JSON.stringify({ folders: {} });
+b10Base["library/charts.json"] = JSON.stringify({ documents: {} });
+b10Base["library/projects.json"] = JSON.stringify({ sets: [] });
+let b10DiskFavs = '[\"disk\"]';
+let b10Generation = 'g1';
+let b10AllowSave = false;
+let b10BackupError = '';
+globalThis.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
+  if (cmd === 'ciel_store_load') { const files = { ...b10Base, 'extra/entries.json': JSON.stringify({ entries: { 'ciel.favs': b10DiskFavs } }) }; return { files, legacy: null, generation: b10Generation, ...(b10BackupError ? { backupError: b10BackupError } : {}) }; }
+  if (cmd === 'ciel_store_save') { if (!b10AllowSave || args?.expectedGeneration !== b10Generation) throw new Error('store-external-change'); return 'saved-gen'; }
+  throw new Error('unexpected ' + cmd);
+} };
+const b10Store = await freshStore('conflict-store');
+b10Store.writeStorage('ciel.favs', '[\"memory\"]');
+const b10Flush = await b10Store.flushDesktopStorage();
+ok(!b10Flush && b10Store.hasStorageConflict() && !b10Store.writeStorage('ciel.favs', '[\"after\"]') && b10Store.readStorage('ciel.favs') === '[\"memory\"]' && b10Store.listStorageEntries().some((entry) => entry.key === 'ciel.favs' && entry.value === '[\"memory\"]'), 'B10: external-change blocks writing but keeps in-memory data readable for backup export');
+b10BackupError = 'store-backup:X:/example';
+const b10BlockedReload = await b10Store.reloadDesktopStorage();
+ok(!b10BlockedReload && b10Store.hasStorageConflict() && !b10Store.writeStorage('ciel.favs', '[\"x\"]') && b10Store.readStorage('ciel.favs') === '[\"memory\"]', 'review: reloading while the disk version still fails its upgrade backup keeps read-only protection and returns false');
+b10BackupError = '';
+b10DiskFavs = '[\"disk-new\"]';
+b10Generation = 'g2';
+b10AllowSave = true;
+const b10Reloaded = await b10Store.reloadDesktopStorage();
+ok(b10Reloaded && !b10Store.hasStorageConflict() && b10Store.readStorage('ciel.favs') === '[\"disk-new\"]' && b10Store.writeStorage('ciel.favs', '[\"post\"]') && await b10Store.flushDesktopStorage(), 'B10: reloading disk data replaces memory, clears the conflict and restores saving with the new generation token');
+const b10Banner = readFileSync(root + 'app/StorageEscapeBanner.tsx', 'utf8');
+const b10App = readFileSync(root + 'app/App.tsx', 'utf8');
+ok(b10Banner.includes('exportBackup()') && b10Banner.includes('reloadDesktopStorage()') && b10Banner.includes('storage.conflict.dismiss') && (b10App.match(/<StorageEscapeBanner \/>/g) || []).length === 2 && readFileSync(root + 'app/i18n.ts', 'utf8').includes('storage.conflict.reloadConfirm'), 'B10: the storage-conflict banner offers export / reload / dismiss in both main and editor scenes');
+ok(b10App.includes('import { isStorageReadOnly } from "./storage";') && b10App.includes('if (isStorageReadOnly()) return false;'), 'review: App refuses library write-back and local saves while storage is read-only');
+ok(readFileSync(root + 'app/i18n.ts', 'utf8').includes('不含编辑器里尚未保存的谱面修改') && readFileSync(root + 'app/AboutDialog.tsx', 'utf8').includes('check === "available" || check === "failed" || check === "unparsed"'), 'review: banner copy states the export scope and unparsed update checks still show the releases link');
 const stMod = await import(pathToFileURL(join(dir, "storage.js")).href);
 let storeFiles = null;
 globalThis.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => { if (cmd === "ciel_store_load") return { files: {}, legacy: null }; if (cmd === "ciel_store_save") { storeFiles = args.files; return null; } throw new Error("unexpected " + cmd); } };
@@ -737,6 +1102,9 @@ ok(JSON.parse(storeFiles["extra/entries.json"]).entries["ciel.migrateMe"] === "h
 stMod.writeStorage("ciel.favs", JSON.stringify(["A"]));
 ok(stMod.readStorage("ciel.favs") === JSON.stringify(["A"]) && localStorage.getItem("ciel.favs") === null, "file mode writes go to memory store, not localStorage");
 ok(await stMod.flushDesktopStorage() && JSON.parse(storeFiles["library/collections.json"]).favorites[0] === "A", "flush writes collections into library/collections.json");
+stMod.writeStorage("ciel.rmStale", "stale");
+ok(await stMod.commitEntries([["ciel.rmKeep", "keep"]], ["ciel.rmStale"]) && stMod.readStorage("ciel.rmStale") === null && stMod.readStorage("ciel.rmKeep") === "keep" && JSON.parse(storeFiles["extra/entries.json"]).entries["ciel.rmStale"] === undefined, "A14: file-mode commitEntries deletes stale keys in one flush");
+stMod.removeStorage("ciel.rmKeep"); await stMod.flushDesktopStorage();
 stMod.removeStorage("ciel.migrateMe");
 ok(stMod.readStorage("ciel.migrateMe") === null && (await stMod.flushDesktopStorage()) && JSON.parse(storeFiles["extra/entries.json"]).entries["ciel.migrateMe"] === undefined, "removeStorage removes the entry from its normalized file on flush");
 // 并发 flush：第一笔延迟返回时又写入新值，最终磁盘必须是新值（旧快照不能后写覆盖）。
@@ -869,6 +1237,37 @@ clockLib.syncEditorClock(ec, 400, false, 2, 600);
 ok(ec.seekTarget === undefined && ec.seekDeadline === undefined && clockLib.readEditorClock(ec, 610, 900) === 400, "pause cancels a pending live seek");
 const clockHookSrc = readFileSync(root + "editor/hooks/useEditorClock.ts", "utf8");
 ok(clockHookSrc.includes("syncEditorClock(clockRef.current") && clockHookSrc.includes("readEditorClock(clockRef.current") && !clockHookSrc.includes("> 300"), "useEditorClock goes through the realigning pure clock");
+// F8: 时钟同步移到 layout effect（提交后），render 期不再改 ref；同帧多渲染/丢弃渲染不会让时钟错位。
+const clockSyncEffect = clockHookSrc.slice(clockHookSrc.indexOf("useLayoutEffect(() => {"), clockHookSrc.indexOf("}, []);", clockHookSrc.indexOf("useLayoutEffect(() => {")));
+ok(clockHookSrc.includes("useLayoutEffect") && clockHookSrc.split("syncEditorClock(").length - 1 === 1 && clockSyncEffect.includes("syncEditorClock(clockRef.current, snap.positionMs, playingNow, liveRate, now)") && clockSyncEffect.includes("if (!playingNow) visualRef.current.land(now)"), "F8: useEditorClock calls syncEditorClock and lands the visual seek clock only inside useLayoutEffect (no ref mutation during render)");
+ok(!/const visualRef = useRef\(createSeekVisualClock\(\)\);[\s\S]{0,120}?if \(!playingNow\) visualRef\.current\.land\(performance\.now\(\)\);/.test(clockHookSrc), "F8: the visual clock no longer lands during render");
+// ---- E6/E7/E8：波形对比与设计页的 rAF 只在播放中持续；空闲置 0 帧；波形对比 key 覆盖整组行 ----
+const wfcSrc = readFileSync(root + "editor/features/WaveformComparison.tsx", "utf8");
+const dvSrc = readFileSync(root + "editor/features/DesignView.tsx", "utf8");
+const timingModalSrc2 = readFileSync(root + "editor/features/TimingModal.tsx", "utf8");
+ok(!wfcSrc.includes("raf = requestAnimationFrame(draw);") && wfcSrc.includes("if (playing) raf = requestAnimationFrame(frame);") && wfcSrc.includes("useEffect(() => { requestPaintRef.current?.(); });") && timingModalSrc2.includes("getCurrentTime={getCurrentTime} playing={isPlaying}"), "E6: WaveformComparison only loops while playing and repaints once on demand after prop/state changes");
+ok(wfcSrc.includes("layout.rows.map((r) =>") && wfcSrc.includes("layout.beatMs") && wfcSrc.includes("rowSig"), "E7: waveform comparison repaint key covers every row (next red line included) and beatMs");
+ok(!dvSrc.includes("frame = requestAnimationFrame(paint);") && dvSrc.includes("if (playing) frame = requestAnimationFrame(tick);") && dvSrc.includes("useEffect(() => { paintRef.current?.(); });") && dvSrc.includes("scene.subscribe("), "E8: DesignView stops its permanent rAF loop; it paints while playing or when the scene/time changes");
+// ---- E9：ManiaEditor 鼠标移动不再无条件重绘；hover 命中按列分桶，目标变化才更新状态/重绘 ----
+const meE9 = readFileSync(root + "editor/features/ManiaEditor.tsx", "utf8");
+const meHover = meE9.slice(meE9.indexOf("const handleMove = (event: React.MouseEvent)"), meE9.indexOf("const handleUp = (event: React.MouseEvent)"));
+const mePointerMove = meE9.slice(meE9.indexOf("const handlePointerMove = (event: React.PointerEvent"), meE9.indexOf("const handlePointerUp = (event: React.PointerEvent"));
+const meNoteUnder = meE9.slice(meE9.indexOf("const noteUnder = ("), meE9.indexOf("// 长条远端：拖着改长度"));
+const meTailUnder = meE9.slice(meE9.indexOf("const tailUnder = ("), meE9.indexOf("const endHandleUnder = ("));
+ok(meE9.includes("const notesInColumn = (column: number): ManiaNote[] =>") && meNoteUnder.includes("notesInColumn(hitColumn)") && !meNoteUnder.includes("for (let i = notes.length - 1") && meTailUnder.includes("notesInColumn(hitColumn)") && !meTailUnder.includes("for (let i = notes.length - 1"), "E9: ManiaEditor hit tests scan only the pointer's column bucket instead of the whole chart");
+ok(!/if \(event\.pointerType === "mouse"\) \{\s*invalidate\(\);/.test(mePointerMove) && /if \(event\.pointerType === "mouse"\) \{[\s\S]{0,200}?handleMove\(event\);/.test(mePointerMove), "E9: mouse pointermove no longer invalidates unconditionally before handleMove");
+const meHoverLf = meHover.replace(/\r\n/g, "\n");
+ok(/if \(hoverEndIdRef\.current !== \(hoveredEnd\?\.id \?\? null\)\) \{[\s\S]{0,200}?setEndHover\(!!hoveredEnd\);\s*invalidate\(\);/.test(meHoverLf) && meHoverLf.includes("applyBoxSelection(box);\n      }\n      invalidate();") && meHoverLf.includes("grab.moved = true;\n      }\n      invalidate();"), "E9: hover updates and invalidates only when the target changes, while drag branches invalidate their own previews");
+// ---- D8：App 只订阅曲目/播放中/时长派生视图，positionMs 高频变化不再整树重渲 ----
+const appD8 = readFileSync(root + "app/App.tsx", "utf8");
+ok(!appD8.includes("() => media.getSnapshot()") && appD8.includes("useSyncExternalStore(subscribeAppMedia, appMediaView)") && appD8.includes("c.track === s.track && c.playing === s.playing && c.durationMs === s.durationMs") && !/mediaSnap\.(positionMs|volume|playbackRate|preservesPitch|owner|error)/.test(appD8), "D8: App subscribes to a stable derived media view (track/playing/duration only), so positionMs updates cannot re-render the App tree");
+// ---- D11/D4/D5：Rate 草稿先读后写；非预览 keepPitch 跟随设置；关掉底部时间轴不跑技能计算 ----
+ok(shellSaveText.includes("rateDraftsLoadedRef") && shellSaveText.includes("rateDraftsPendingKeyRef") && shellSaveText.includes("if (createdDiffs !== loaded.list) return;") && /if \(rateDraftsPendingKeyRef\.current === rateDiffsKey\)/.test(shellSaveText), "D11: Rate-draft writeback waits until the read list for the active key has reached state, so the mount pass cannot overwrite stored drafts");
+ok(!shellSaveText.includes("media.setPreservesPitch(true);") && shellSaveText.includes("media.setPreservesPitch(cielSettings.keepPitchWhenSlowed);") && shellSaveText.includes("media.setPreservesPitch(ratePreview.keepPitch);") && shellSaveText.includes("media.setPreservesPitch(keepPitchRef.current);"), "D4: non-preview pitch preservation follows keepPitchWhenSlowed while the Rate preview keeps its own toggle");
+ok(shellSaveText.includes("useRealSkillset(notes, keys, cielSettings.showSkillsetGraph && cielSettings.showBottomTimeline && !skillsetCollapsed, skillDocument)"), "D5: hiding the bottom timeline stops the real skillset computation");
+// ---- G8/G9：About 打开链接失败可复位并显示正确地址；检查更新按钮 aria-busy ----
+const aboutG8 = readFileSync(root + "app/AboutDialog.tsx", "utf8");
+ok(!aboutG8.includes("setFailed(true)") && aboutG8.includes("setFailedUrl(\"\")") && aboutG8.includes("setFailedUrl(repo + \"/releases\")") && aboutG8.includes("setFailedUrl(repo)") && aboutG8.includes("{failedUrl &&") && aboutG8.includes("aria-busy={check === \"checking\"}") && aboutG8.includes("if (request.current) return;"), "G8/G9: About resets link failures, reports the releases URL (not the repo home) on failure, and marks the checking button busy without allowing re-entry");
 // ---- 平滑滚动：跳转时画面从上一个视觉位置滑向目标，而不是硬切 ----
 const seekLib = await import(pathToFileURL(join(dir, "seekVisualClock.js")).href);
 const svc = seekLib.createSeekVisualClock();
@@ -933,7 +1332,7 @@ ok(stillMax < 12, "playback-rate scaling keeps the playing glide bounded when th
 const shellVisualSrc = readFileSync(root + "editor/EditorShell.tsx", "utf8");
 ok(shellVisualSrc.includes("getVisualCurrentTime={getVisualCurrentTime}") && shellVisualSrc.includes("isVisualSeekActive={isVisualSeekActive}") && !shellVisualSrc.includes("isVisualSeekActive={() => false}") && shellVisualSrc.includes("smoothScrolling={settings.smoothScrolling}") && shellVisualSrc.includes("beginVisualSeek(previousVisual, target"), "EditorShell wires the seek visual clock into the canvases and bottom timeline");
 ok(clockHookSrc.includes("createSeekVisualClock") && clockHookSrc.includes("readVisual") && clockHookSrc.includes("beginVisualSeek") && clockHookSrc.includes("cancelVisualSeek"), "useEditorClock owns the seek visual clock");
-ok(clockHookSrc.includes("playingNow ? liveRate * 1000 : 0") && clockHookSrc.includes("visualRef.current.land(now)") && clockHookSrc.includes("visualRef.current.land(performance.now())"), "useEditorClock feeds the playback rate to the visual clock and reports landing");
+ok(clockHookSrc.includes("playingNow ? liveRate * 1000 : 0") && (clockHookSrc.match(/visualRef\.current\.land\(now\)/g) || []).length >= 2 && !clockHookSrc.includes("visualRef.current.land(performance.now())"), "useEditorClock feeds the playback rate to the visual clock and reports landing (now after commit / on seek release)");
 // ---- 波形缓存：完整 PCM 只保留最近一首，切歌后旧的 AudioBuffer 不再滞留 ----
 const waveformMod = await import(pathToFileURL(join(dir, "waveform.js")).href);
 const oldWindow = globalThis.window, oldFetch = globalThis.fetch;
@@ -965,6 +1364,26 @@ try {
   const jobs = await Promise.all([first, ...Array.from({length:11}, (_,i) => waveformMod.decodeWaveform("switch"+i))]);
   ok(peak === 1 && !concurrent && jobs.filter(Boolean).length === 1 && jobs.at(-1), "rapid switches serialize decoding and discard obsolete results");
   waveformMod.releaseWaveform();
+  // F6/G12: 波形缓存按消费者归属/引用计数；多消费者并发不互相中断，全部释放后字节数归零
+  const wstats = waveformMod.waveformStats;
+  const wBytes = () => wstats && typeof wstats.waveformBytes === "number" ? wstats.waveformBytes : -1;
+  const ownerA = Symbol("wf-a"), ownerB = Symbol("wf-b"), ownerC = Symbol("wf-c");
+  globalThis.fetch = async () => { calls += 1; waveformFetches++; return { ok: true, arrayBuffer: async () => new ArrayBuffer(16) }; };
+  window.AudioContext = class { async decodeAudioData() { return { length: 8, duration: 0.5, numberOfChannels: 2, getChannelData: () => new Float32Array(8) }; } async close() {} };
+  const [wa, wb] = await Promise.all([waveformMod.decodeWaveform("https://example.invalid/shared.mp3", 4, ownerA), waveformMod.decodeWaveform("https://example.invalid/shared.mp3", 4, ownerB)]);
+  ok(!!wa && !!wb && wa.buffer === wb.buffer, "F6: two consumers of the same audio share one decoded waveform");
+  ok(wBytes() === 8 * 2 * 4 + 4 * 4, "G12: waveformBytes counts the shared PCM once");
+  waveformMod.releaseWaveform(ownerA);
+  ok(wBytes() === 8 * 2 * 4 + 4 * 4, "F6: releasing one consumer keeps the shared buffer for the other");
+  waveformMod.releaseWaveform(ownerB);
+  ok(wBytes() === 0, "G12: waveformBytes drops to zero once the last owner releases");
+  const fetchesBefore = waveformFetches;
+  const [wa2, wc2] = await Promise.all([waveformMod.decodeWaveform("https://example.invalid/a2.mp3", 4, ownerA), waveformMod.decodeWaveform("https://example.invalid/b2.mp3", 4, ownerC)]);
+  ok(!!wa2 && !!wc2 && waveformFetches === fetchesBefore + 2, "F6: concurrent decodes for different consumers are not aborted by each other");
+  ok(wBytes() === 2 * (8 * 2 * 4 + 4 * 4), "G12: waveformBytes sums all live decoded buffers");
+  waveformMod.releaseWaveform();
+  waveformMod.releaseWaveform();
+  ok(wBytes() === 0, "G12: releasing all consumers zeroes waveformBytes without double counting");
   esbuild.buildSync({ entryPoints: [root+"main/mapping/audioConcat.ts",root+"editor/storyboard/scene.ts"], bundle:true, platform:"node", format:"esm", outdir:dir, entryNames:"[name]" });
   const {marathonBlocks} = await import(pathToFileURL(join(dir,"audioConcat.js")).href);
   const parts = [{url:"a",durationMs:100},{url:"b",durationMs:1200}];
@@ -980,6 +1399,44 @@ try {
   let rejected = false;
   try { await marathonBlocks(parts,100).next(); } catch { rejected = true; }
   ok(rejected, "bad audio cannot silently produce a partial marathon");
+  // ---- A12: 马拉松音频可取消 / 抗混叠 / 缺段明确错误（含段名） ----
+  let missingMsg = "";
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) });
+  try {
+    for await (const _ of marathonBlocks([{ url: "u1", durationMs: 100, name: "Seg A" }, { url: null, durationMs: 100, name: "Seg B" }], 100)) { /* consume */ }
+  } catch (e) { missingMsg = String(e && e.message || e); }
+  ok(/missing audio/i.test(missingMsg) && missingMsg.includes("Seg B"), "A12: missing audio error names the failing segment");
+  globalThis.fetch = async () => ({ ok: false });
+  let decodeFailMsg = "";
+  try { await marathonBlocks([{ url: "u2", durationMs: 100, name: "Broken Seg" }], 100).next(); } catch (e) { decodeFailMsg = String(e && e.message || e); }
+  ok(/decode failed/i.test(decodeFailMsg) && decodeFailMsg.includes("Broken Seg"), "A12: decode failure error names the failing segment");
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(16) });
+  const abortAc = new AbortController();
+  abortAc.abort();
+  let abortedBefore = false;
+  try { await marathonBlocks([{ url: "u3", durationMs: 100, name: "Seg C" }], 0, abortAc.signal).next(); } catch (e) { abortedBefore = !!e && (e.name === "AbortError" || /abort/i.test(String(e.message))); }
+  ok(abortedBefore, "A12: an already-aborted signal stops marathon blocks immediately");
+  const abortAc2 = new AbortController();
+  const abortIter = marathonBlocks([{ url: "u4", durationMs: 5000, name: "Long Seg" }], 0, abortAc2.signal);
+  const abortFirst = await abortIter.next();
+  abortAc2.abort();
+  let abortedMid = false;
+  try { await abortIter.next(); } catch (e) { abortedMid = !!e && (e.name === "AbortError" || /abort/i.test(String(e.message))); }
+  ok(!abortFirst.done && abortedMid, "A12: aborting mid-encode stops the next block immediately");
+  const { resampleChannel } = await import(pathToFileURL(join(dir, "audioConcat.js")).href);
+  const mkSine = (len, rate, freq) => { const s = new Float32Array(len); for (let i = 0; i < len; i++) s[i] = Math.sin(2 * Math.PI * freq * i / rate); return s; };
+  const passSrc = mkSine(9600, 96000, 1000);
+  const passOut = resampleChannel(passSrc, 96000 / 44100);
+  let passPeak = 0; for (let i = 200; i < passOut.length - 200; i++) passPeak = Math.max(passPeak, Math.abs(passOut[i]));
+  ok(passOut.length === Math.floor(9600 * 44100 / 96000) && passPeak > 0.9 && passPeak < 1.1, "A12: resampler preserves passband (1kHz @96k -> 44.1k) gain");
+  const aliasSrc = mkSine(9600, 96000, 35000);
+  const aliasOut = resampleChannel(aliasSrc, 96000 / 44100);
+  let aliasPeak = 0; for (let i = 200; i < aliasOut.length - 200; i++) aliasPeak = Math.max(aliasPeak, Math.abs(aliasOut[i]));
+  ok(aliasPeak < 0.1, "A12: resampler low-passes a 35kHz tone above target Nyquist instead of aliasing it (peak=" + aliasPeak.toFixed(4) + ")");
+  const sameRate = resampleChannel(new Float32Array([0.5, -0.25, 1]), 1, 1, 2);
+  ok(sameRate.length === 2 && sameRate[0] === -0.25 && sameRate[1] === 1, "A12: ratio 1 copies the exact source range without filtering");
+  const marathonUiSrc = ["main/mapping/MarathonPanel.tsx", "main/mapping/MappingPage.tsx", "main/mapping/useProjectActions.ts"].map((p) => readFileSync(root + p, "utf8")).join("\n");
+  ok(marathonUiSrc.includes("new AbortController()") && marathonUiSrc.includes("controller.signal") && marathonUiSrc.includes("abortRef.current?.abort()") && marathonUiSrc.includes("concatAudio(audioParts, gap, signal)"), "A12: marathon UI exposes cancel and threads its AbortSignal down to concatAudio");
   const {Storyboard} = await import(pathToFileURL(join(dir,"scene.js")).href);
   const doc = globalThis.document, image = globalThis.Image;
   try {
@@ -997,7 +1454,9 @@ try {
   globalThis.fetch = oldFetch;
 }
 const waveformSrc = readFileSync(root + "media/waveform.ts", "utf8");
-ok(waveformSrc.includes("MAX_CACHE_ENTRIES = 1") && waveformSrc.includes("cache.delete(oldest)") && waveformSrc.includes("cache.delete(key)"), "waveform PCM cache is bounded to the most recent audio");
+ok(waveformSrc.includes("consumerKeys") && waveformSrc.includes("dropEntry(entry)") && waveformSrc.includes("stats.waveformBytes = Math.max(0, stats.waveformBytes - entry.bytes)") && !waveformSrc.includes("MAX_CACHE_ENTRIES"), "F6/G12: waveform PCM cache is owned per consumer, evicted with its last owner, and waveformBytes is decremented on eviction");
+const useWaveformSrc = readFileSync(root + "editor/hooks/useWaveform.ts", "utf8");
+ok(useWaveformSrc.includes("releaseWaveform(owner)") && useWaveformSrc.includes("decodeWaveform(url, buckets, owner)") && useWaveformSrc.includes("useRef<WaveformConsumer | null>"), "F6: useWaveform acquires and releases its own consumer lease instead of aborting every consumer's waveform");
 // ---- A1: per-note 采样段在 parse → ManiaNote → serialize 的 round-trip ----
 const ratingsMod = await import(pathToFileURL(join(dir, "useSetRatings.js")).href);
 const sampleSrc = [
@@ -1021,6 +1480,84 @@ ok(sampleNotes[0].sampleSet === 2 && sampleNotes[0].additionSet === 3 && sampleN
 const sampleText = oe.serializeOsuText(sampleSrc, sampleNotes, 4);
 ok(sampleText.includes("64,192,1000,1,0,2:3:5:60:custom-a.wav") && sampleText.includes("192,192,1500,128,0,2200:1:2:7:80:hold-sample.ogg"),
   "serializeOsuText writes the per-note sample fields back unchanged");
+// ---- F4/F5: 冷启动定位走 MediaService.startAtMs；seek 失败不提前 markSeek ----
+const f4f5Shell = readFileSync(root + "editor/EditorShell.tsx", "utf8");
+const togglePlaybackBlock = f4f5Shell.slice(f4f5Shell.indexOf("function togglePlayback"), f4f5Shell.indexOf("/* ------------------------- 视图 / 布局设置"));
+ok(togglePlaybackBlock.includes("s.durationMs > 0") && togglePlaybackBlock.includes("startAtMs") && togglePlaybackBlock.includes('media.play(playbackTrack, { owner: "editor", startAtMs })') && !togglePlaybackBlock.includes('start: "start"'), "F4: togglePlayback hands the pending chart position to media.play(startAtMs) instead of restarting from 0 while metadata is not ready");
+ok((f4f5Shell.match(/const seekResult = media\.seek\(target \* timeScale\);/g) || []).length >= 2 && /if \(seekResult\.ok\) \{[\s\S]{0,160}?markSeek\(target\);/.test(f4f5Shell) && !/markSeek\(target\);\s*media\.seek\(target \* timeScale\);/.test(f4f5Shell), "F5: EditorShell only marks the clock after media.seek reports ok and keeps the pending target otherwise");
+ok(f4f5Shell.includes("pendingSeekRetryRef") && /if \(!seekResult\.ok\) \{[\s\S]{0,300}?pendingSeekRetryRef\.current < 2/.test(f4f5Shell), "F5: failed pending seek keeps the target and retries instead of dropping it");
+const pendingSeekEffect = f4f5Shell.slice(f4f5Shell.indexOf("// 音源元数据就绪后"), f4f5Shell.indexOf("/** 保存已落盘"));
+ok(/if \(!seekResult\.ok\)[\s\S]{0,900}?pendingSeekRef\.current = null;[\s\S]{0,200}?const actual = media\.getSnapshot\(\);[\s\S]{0,120}?localMsRef\.current = clamp\(actual\.positionMs \/ timeScale/.test(pendingSeekEffect) && pendingSeekEffect.includes("cancelVisualSeek();"), "ui-review: after pending-seek retries are exhausted EditorShell clears pendingSeekRef, resyncs the cursor to the real media position and cancels the stale visual seek");
+// ---- F7: 慢放键与 Rate 面板试听共用一个派生源 ----
+ok(playbackRateMod.derivePlaybackRate({ baseRate: 1, previewRate: null, slowMo: false }) === 1 && playbackRateMod.derivePlaybackRate({ baseRate: 1, previewRate: 1.5, slowMo: false }) === 1.5 && playbackRateMod.derivePlaybackRate({ baseRate: 1, previewRate: 1.5, slowMo: true }) === 0.25 && playbackRateMod.derivePlaybackRate({ baseRate: 0.75, previewRate: null, slowMo: true }) === 0.25 && playbackRateMod.derivePlaybackRate({ baseRate: 0.75, previewRate: null, slowMo: false }) === 0.75 && playbackRateMod.derivePlaybackRate({ baseRate: Number.NaN, previewRate: null, slowMo: false }) === 1, "F7: derived playback rate = slow-mo (highest priority) else preview else base");
+const slowKeySrc = readFileSync(root + "editor/hooks/useEditorHotkeys.ts", "utf8");
+ok(!slowKeySrc.includes("media.setPlaybackRate") && slowKeySrc.includes("setSlowMoHeld(true)") && slowKeySrc.includes("setSlowMoHeld(false)"), "F7: the slow-mo hotkey only toggles the derived-source state and never writes playbackRate");
+ok(!f4f5Shell.includes("slowPrevRateRef") && !f4f5Shell.includes("ppRateBeforePreviewRef") && (f4f5Shell.match(/media\.setPlaybackRate\(/g) || []).length === 2 && f4f5Shell.includes("const derivedPlaybackRate = derivePlaybackRate({") && f4f5Shell.includes("media.setPlaybackRate(derivedPlaybackRate)"), "F7: EditorShell writes playbackRate once from the derived value (plus unmount restore)");
+// ---- D10/D12: Relay autoStart 即时生效；播放集合身份跟 track.setKey 而非 folder 猜测 ----
+const relayHookText = readFileSync(root + "editor/hooks/useRelay.ts", "utf8");
+ok(/useEffect\(\(\) => \{\s*setEnabled\(autoStart\);\s*\}, \[autoStart\]\);/.test(relayHookText), "D10: changing relay autoStart toggles the running relay immediately instead of only seeding useState");
+const appIdentityText = readFileSync(root + "app/App.tsx", "utf8");
+ok(/setKey:\s*setKey\(set\)/.test(appIdentityText) && appIdentityText.includes("mediaSnap.track?.setKey") && !appIdentityText.includes("playKeyRef"), "D12: playing-set identity resolves the library set from track.setKey instead of guessing by folder");
+// ---- E10/E11: timing marker 排序缓存 + id 隐藏；时间轴滚轮不再空吞 ----
+const mkMarker = (id, time, uninherited, sv, kiai) => ({ id, time, uninherited, bpm: 120, sv, meter: 4, sampleSet: 1, sampleIndex: 0, volume: 100, kiai });
+const sameTimeMarks = [mkMarker("g1", 1000, false, 1, true), mkMarker("g2", 1000, false, 2, true), mkMarker("r1", 500, true, 1, false)];
+const hiddenIds = timingLib.hiddenSpeedMarkerIds(sameTimeMarks);
+ok(hiddenIds.has("g1") && !hiddenIds.has("g2") && hiddenIds.size === 1, "E10: kiai-only SV marker hidden by id; another SV marker at the same timestamp is not hidden");
+ok(timingLib.sortedPoints(sameTimeMarks) === timingLib.sortedPoints(sameTimeMarks) && timingLib.sortedPoints(sameTimeMarks)[0].id === "r1", "E10: timing marker ordering reuses the per-array cached sorted list");
+const layersSrc = readFileSync(root + "editor/features/playfieldLayers.ts", "utf8");
+ok(layersSrc.includes("hiddenSpeedMarkerIds(timingPoints)") && !layersSrc.includes("[...timingPoints].sort("), "E10: drawTimingMarkers uses the cached order and id-based hidden set");
+const bottomTimelineSrc = readFileSync(root + "editor/features/BottomTimeline.tsx", "utf8");
+ok(/if \(event\.altKey \|\| event\.deltaY === 0\) return;[\s\S]{0,80}?event\.preventDefault\(\);/.test(bottomTimelineSrc) && !bottomTimelineSrc.includes("event.preventDefault();\n      if (event.altKey) return;"), "E11: timeline wheel ignores Alt/zero deltas without swallowing the event");
+ok(f4f5Shell.includes("const [timelineSensitivity, setTimelineSensitivity] = useState(1)") && f4f5Shell.includes("sensitivity={timelineSensitivity}") && f4f5Shell.includes("onSensitivity={setTimelineSensitivity}") && !f4f5Shell.includes("onSensitivity={noop}"), "E11: EditorShell keeps timeline sensitivity state instead of a constant + noop");
+// ---- E5: 音符拖拽/拉伸/放置长条也捕获指针，失焦清理 grab/hold ----
+const maniaE5Src = readFileSync(root + "editor/features/ManiaEditor.tsx", "utf8");
+ok(maniaE5Src.includes("gestureCapturedRef") && /if \(boxDragRef\.current \|\| holdDragRef\.current \|\| grabDragRef\.current\) \{[\s\S]{0,260}?setPointerCapture/.test(maniaE5Src) && maniaE5Src.includes("if (!gestureCapturedRef.current) {"), "E5: mouse pointer capture covers note move/resize/hold-drag and leave only clears gestures that are not captured");
+const contextMenuBlock = maniaE5Src.slice(maniaE5Src.indexOf("const handleContextMenu"), maniaE5Src.indexOf("const meanPointerY"));
+const blurCaptureBlock = maniaE5Src.slice(maniaE5Src.indexOf("const onWindowBlur = () => {"), maniaE5Src.indexOf("window.addEventListener(\"dragend\", cancelClipDrag)"));
+const lostCaptureBlock = maniaE5Src.slice(maniaE5Src.indexOf("onLostPointerCapture={(event) => {"), maniaE5Src.indexOf("onPointerLeave={handlePointerLeave}"));
+const canvasBlurBlock = maniaE5Src.slice(maniaE5Src.indexOf("delete event.currentTarget.dataset.pointerFocus"), maniaE5Src.indexOf("onPointerDown={handlePointerDown}"));
+ok(contextMenuBlock.includes("gestureCapturedRef.current = false;") && contextMenuBlock.includes("boxCapturedRef.current = false;")
+  && blurCaptureBlock.includes("gestureCapturedRef.current = false;") && blurCaptureBlock.includes("boxCapturedRef.current = false;")
+  && lostCaptureBlock.includes("gestureCapturedRef.current = false;") && lostCaptureBlock.includes("boxCapturedRef.current = false;")
+  && canvasBlurBlock.includes("gestureCapturedRef.current = false;") && canvasBlurBlock.includes("boxCapturedRef.current = false;"),
+  "ui-review: context-menu cancel, window/canvas blur and lost pointer capture all reset gestureCapturedRef/boxCapturedRef");
+const e5KeysSrc = readFileSync(root + "editor/features/useEditorKeys.ts", "utf8");
+ok(/const onBlur = \(\) => \{[\s\S]{0,320}?dragRef\.current = null;[\s\S]{0,160}?moveDragRef\.current = null;/.test(e5KeysSrc), "E5: window blur clears hold-drag/grab-drag refs as well as box selection");
+// ---- F10: 底部时间轴波形按 bucketMs/durationMs 与 graphDuration 对齐 ----
+const wfShort = { peaks: new Float32Array(10), bucketMs: 6000, durationMs: 60000 };
+ok(typeof waveformMod.waveformBucketAt === "function"
+  && waveformMod.waveformBucketAt(0, 100, 120000, wfShort) === 0
+  && waveformMod.waveformBucketAt(25, 100, 120000, wfShort) === 5
+  && waveformMod.waveformBucketAt(49, 100, 120000, wfShort) === 9
+  && waveformMod.waveformBucketAt(50, 100, 120000, wfShort) === -1
+  && waveformMod.waveformBucketAt(99, 100, 120000, wfShort) === -1
+  && waveformMod.waveformBucketAt(99, 100, 60000, wfShort) === 9
+  && waveformMod.waveformBucketAt(50, 100, 120000, { peaks: wfShort.peaks, bucketMs: 6000 }) === -1,
+  "F10: bottom timeline waveform buckets follow bucketMs/durationMs over graphDuration and stop at the audio end");
+const bottomTimelineF10 = readFileSync(root + "editor/features/BottomTimeline.tsx", "utf8");
+ok(bottomTimelineF10.includes("waveformBucketAt(x, width, timelineDurationMs, waveform)") && bottomTimelineF10.includes("paintWaveBands(layerCtx, width, wave, zoom, middleY, total * timeScale)") && bottomTimelineF10.includes("timeScale = 1") && bottomTimelineF10.includes("prior.timeScale !== timeScale"), "F10: BottomTimeline paints waveforms aligned to graphDuration and rescales the chart timeline by timeScale");
+ok(waveformMod.waveformBucketAt(49, 100, 30000 * 2, wfShort) === 4 && waveformMod.waveformBucketAt(99, 100, 30000 * 2, wfShort) === 9
+  && waveformMod.waveformBucketAt(50, 100, 120000 * 0.5, wfShort) === 5 && waveformMod.waveformBucketAt(99, 100, 120000 * 0.5, wfShort) === 9,
+  "F10: Rate≠1 rescales the chart timeline by timeScale so waveform buckets align with audio time");
+const bottomTimelineCall = f4f5Shell.slice(f4f5Shell.indexOf("<BottomTimeline"), f4f5Shell.indexOf("/>", f4f5Shell.indexOf("<BottomTimeline")));
+ok(bottomTimelineCall.includes("duration={graphDuration}") && bottomTimelineCall.includes("timeScale={timeScale}"), "F10: EditorShell passes the current Rate timeScale alongside graphDuration to BottomTimeline");
+// ---- F9: enterEditor/exitEditor 注释与实际一致；未用的 requestFocus/releaseFocus 移除 ----
+const mediaSvcSrc = readFileSync(root + "media/MediaService.ts", "utf8");
+const sceneSrc = readFileSync(root + "media/scenes.ts", "utf8");
+ok(!mediaSvcSrc.includes("requestFocus") && !mediaSvcSrc.includes("releaseFocus"), "F9: unused requestFocus/releaseFocus focus-override API is removed");
+ok(mediaSvcSrc.includes("退出编辑器回曲库：只把 owner 交回 library") && !mediaSvcSrc.includes("从预览点起播") && sceneSrc.includes("不自动起播预览"), "F9: enterEditor/exitEditor docs match the pure handoff behaviour");
+// ---- G6/G7/G11: Debug 事件 id、cachedRatings 语义、设置页页面级 busy ----
+const devDiagSrc = readFileSync(root + "app/devDiagnostics.ts", "utf8");
+const debugSectionSrc = readFileSync(root + "main/settings/DebugSection.tsx", "utf8");
+ok(devDiagSrc.includes("id: number") && devDiagSrc.includes("nextEventId") && debugSectionSrc.includes("key={id}") && !debugSectionSrc.includes("key={at + (events.length - index)}"), "G6: debug event rows are keyed by a monotonic id instead of list position (no remount when the log shifts)");
+const ratingsHookSource = readFileSync(root + "editor/useSetRatings.ts", "utf8");
+ok(/setRatings\(\{\}\);[\s\S]{0,200}?stats\.cachedRatings = 0;/.test(ratingsHookSource) && ratingsHookSource.includes("stats.cachedRatings = Object.keys(result).length") && ratingsHookSource.includes("stats.cachedRatings = 0;"), "G7: cachedRatings resets per set change and reflects the number of currently cached ratings");
+ok(settingsPageSrc.includes("const [pageBusy, setPageBusy] = useState(false)") && settingsPageSrc.includes("onBusyChange={setPageBusy}") && settingsPageSrc.includes("aria-busy={pageBusy}") && settingsPageSrc.includes("disabled={pageBusy}") && settingsPageSrc.includes("if (pageBusy) return;"), "G11: settings operations lift busy to the page (aria-busy, back/tab/navigation guards)");
+const generalBusySrc = readFileSync(root + "main/settings/GeneralSection.tsx", "utf8");
+ok(generalBusySrc.includes("onBusyChange") && generalBusySrc.includes("backupBusy || storageBusy || busy") && /onBusyChange\?\.\(busyAny\)/.test(generalBusySrc), "G11: GeneralSection reports combined backup/storage/background busy state to the page");
+// ---- B6/B8/B9: Rust 主线程同步 IO 后台化 ----
+const rustMainSrc = readFileSync(root + "src-tauri/src/main.rs", "utf8");
+ok(["ciel_load_library", "ciel_store_save", "ciel_store_relocate", "ciel_detect_bpm", "ciel_load_chart", "ciel_open_chart_text", "ciel_store_load"].every((name) => new RegExp("async fn " + name + "\\b").test(rustMainSrc)) && (rustMainSrc.match(/spawn_blocking\(/g) || []).length >= 7, "B6/B8/B9: heavy library/chart/store/bpm commands are async and run in spawn_blocking instead of the Tauri main thread");
 rmSync(dir, { recursive: true, force: true });
 if (fail) { console.error("check:audit " + pass + " passed, " + fail + " failed"); process.exit(1); }
 console.log("check:audit " + pass + " passed, 0 failed");

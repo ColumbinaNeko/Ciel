@@ -5,6 +5,8 @@ import {
   greenPoints,
   editorGridLineColor,
   redPoints,
+  sortedPoints,
+  hiddenSpeedMarkerIds,
   type GridLine,
 } from "../lib/timing";
 import type { SnapDivisor, TimingPoint } from "../types/index";
@@ -280,27 +282,13 @@ export function drawTimingMarkers(
     paintGutterLabel(ctx, originX, y, TEMPO_RED, formatUiNumber(point.bpm) + " BPM", "11px " + CANVAS_FONT_STACK);
   }
 
-  /* 只切 KIAI 而 SV 没变的继承点不算流速变化，不画蓝标。 */
-  const hiddenSpeedMarks = new Set<number>();
-  {
-    let kiai = false;
-    let speed = 1;
-    for (const point of [...timingPoints].sort((a, b) => a.time - b.time)) {
-      const nextSpeed = point.uninherited ? 1 : point.sv ?? 1;
-      if (point.kiai !== kiai) {
-        kiai = point.kiai;
-        if (!point.uninherited && Math.abs(nextSpeed - speed) < 0.001) {
-          hiddenSpeedMarks.add(point.time);
-        }
-      }
-      speed = nextSpeed;
-    }
-  }
+  /* 只切 KIAI 而 SV 没变的继承点不算流速变化，不画蓝标（按 id 隐藏，同一时刻的其它 SV 点不受影响）。 */
+  const hiddenSpeedMarks = hiddenSpeedMarkerIds(timingPoints);
   const speedPoints = greenPoints(timingPoints);
   for (let i = firstPointFrom(speedPoints, visibleLo); i < speedPoints.length; i++) {
     const point = speedPoints[i];
     if (point.time > visibleHi) break;
-    if (hiddenSpeedMarks.has(point.time)) continue;
+    if (hiddenSpeedMarks.has(point.id)) continue;
     const y = timeToY(point.time);
     paintWedge(ctx, y, SPEED_BLUE);
     paintGutterLabel(ctx, originX, y, SPEED_BLUE, formatUiNumber(point.sv) + "× SV", "600 12px " + CANVAS_FONT_STACK);

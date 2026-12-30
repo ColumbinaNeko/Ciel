@@ -14,6 +14,8 @@ export type MediaTrack = {
   audioUrl: string | null;
   coverUrl?: string | null;
   previewTimeMs?: number;
+  /** 曲库集合身份键（setKey，来自 app/setIdentity）；同名 folder 多来源时用于回查正确的集合，勿当作队列 key。 */
+  setKey?: string;
 };
 
 /** 对外暴露的播放状态。每次变化都会生成一个新的冻结快照。 */

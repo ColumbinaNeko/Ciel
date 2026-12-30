@@ -2,7 +2,7 @@
 import type { SongDiff, SongSet, SongSetDesign } from "../../app/contracts/model";
 import { loadChartFor, storeLocalChart } from "../../app/capabilities";
 import type { loadChart as LegacyLoadChart } from "../../app/capabilities";
-import { isMemoryRateId, isTargetOsuFile, makeRateFileName } from "../../shared/chartFile";
+import { isMemoryRateId, isTargetOsuFile, makeRateFileName, rateFileNameFromDraftId } from "../../shared/chartFile";
 import { parseOsu } from "../osu";
 
 export type SaveEditedSetInput = {
@@ -79,7 +79,13 @@ export async function saveEditedSet(input: SaveEditedSetInput, io?: SaveEditedSe
     const cached = targetByRaw.get(raw);
     if (cached) return cached;
     let out = raw;
-    if (isMemoryRateId(raw) || !isTargetOsuFile(raw)) {
+    // 新建 Rate 优先落成 ciel-rate-<草稿后缀>.osu：曲库扫描的 SongDiff 不带 rate/draftId，
+    // 靠文件名仍能把已保存的难度对回草稿（C8）。冲突或旧式非标准 id 才回退到顺序命名。
+    const preferred = isMemoryRateId(raw) ? rateFileNameFromDraftId(raw) : null;
+    const takenLower = new Set([...takenTargets].map((t) => t.toLowerCase()));
+    if (preferred && isTargetOsuFile(preferred) && !takenLower.has(preferred.toLowerCase())) {
+      out = preferred;
+    } else if (isMemoryRateId(raw) || !isTargetOsuFile(raw)) {
       const gen = makeRateFileName(takenTargets, rateSeq, stamp);
       rateSeq = gen.seq;
       out = gen.file;

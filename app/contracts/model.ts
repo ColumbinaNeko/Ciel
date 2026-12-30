@@ -1,6 +1,8 @@
 /** Shared, UI-agnostic library model contract. */
 export type SongDiff = {
   rate?: number;
+  /** 由「创建 Rate」生成的草稿身份：改名后仍用它判断草稿是否已并入项目（C8）。 */
+  draftId?: string;
   file: string; name: string; keys: number; od: number; hp: number;
   audio?: string | null; bg?: string | null; bpm?: number | null; previewTimeMs?: number | null;
 };

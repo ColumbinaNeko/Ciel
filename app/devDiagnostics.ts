@@ -4,11 +4,13 @@ import { media, type MediaSnapshot } from "../media";
 import { isDesktop } from "./capabilities";
 import { storageWarning } from "./storage";
 
-const events: { at: string; event: string; detail: string }[] = [];
+const events: { id: number; at: string; event: string; detail: string }[] = [];
+/** G6：事件自增 id 跨重挂载/清空持续递增，日志行 key 不再依赖会变的列表下标或可能重复的时间戳。 */
+let nextEventId = 1;
 let dispose: (() => void) | undefined;
 
 function record(event: string, detail = "") {
-  events.push({ at: new Date().toISOString(), event, detail });
+  events.push({ id: nextEventId++, at: new Date().toISOString(), event, detail });
   if (events.length > 100) events.shift();
 }
 

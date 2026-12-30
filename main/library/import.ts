@@ -239,31 +239,33 @@ export type MergeImportResult = {
  */
 export function mergeImportedSets(previous: readonly SongSet[], incoming: readonly SongSet[], contents: readonly ImportContentWrite[] = []): MergeImportResult {
   const contentMap = new Map<string, string>();
-  for (const c of contents) contentMap.set(c.folder + "\u0000" + c.file, c.text);
+  // A17：macOS/Windows 文件系统大小写不敏感；导入去重与内容查找统一用小写键，避免同曲不同大小写重复。
+  const joinKey = (folder: string, file: string) => (folder + "\u0000" + file).toLowerCase();
+  for (const c of contents) contentMap.set(joinKey(c.folder, c.file), c.text);
   const sets: SongSet[] = previous.map((s) => ({ ...s, diffs: s.diffs.slice() }));
   const writes: ImportContentWrite[] = [];
   const byFolder = new Map<string, SongSet>();
-  for (const s of sets) byFolder.set(s.folder, s);
+  for (const s of sets) byFolder.set(s.folder.toLowerCase(), s);
   let addedSets = 0;
   let addedDiffs = 0;
   let duplicateDiffs = 0;
   for (const inc of incoming) {
-    const target = byFolder.get(inc.folder);
+    const target = byFolder.get(inc.folder.toLowerCase());
     if (!target) {
       const copy: SongSet = { ...inc, diffs: inc.diffs.slice() };
       sets.push(copy);
-      byFolder.set(copy.folder, copy);
+      byFolder.set(copy.folder.toLowerCase(), copy);
       addedSets += 1;
       addedDiffs += copy.diffs.length;
-      for (const d of copy.diffs) { const text = contentMap.get(copy.folder + "\u0000" + d.file); if (text !== undefined) writes.push({ folder: copy.folder, file: d.file, text }); }
+      for (const d of copy.diffs) { const text = contentMap.get(joinKey(copy.folder, d.file)); if (text !== undefined) writes.push({ folder: copy.folder, file: d.file, text }); }
       continue;
     }
     for (const d of inc.diffs) {
-      if (target.diffs.some((x) => x.file === d.file)) { duplicateDiffs += 1; continue; }
+      if (target.diffs.some((x) => x.file.toLowerCase() === d.file.toLowerCase())) { duplicateDiffs += 1; continue; }
       target.diffs.push(d);
       addedDiffs += 1;
-      const text = contentMap.get(inc.folder + "\u0000" + d.file);
-      if (text !== undefined) writes.push({ folder: inc.folder, file: d.file, text });
+      const text = contentMap.get(joinKey(target.folder, d.file));
+      if (text !== undefined) writes.push({ folder: target.folder, file: d.file, text });
     }
     if (inc.updated > target.updated) target.updated = inc.updated;
   }

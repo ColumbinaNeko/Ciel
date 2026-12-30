@@ -40,8 +40,11 @@ export async function restoreBackup(file: File): Promise<number> {
   const entry = zip.file(MANIFEST);
   if (!entry) throw new Error("missing " + MANIFEST);
   const manifest = JSON.parse(await entry.async("string")) as Partial<BackupManifest>;
-  if (!manifest || manifest.version !== 1 || !manifest.data || typeof manifest.data !== "object") throw new Error("unsupported backup");
+  if (!manifest || manifest.app !== "Ciel" || manifest.version !== 1 || !manifest.data || typeof manifest.data !== "object") throw new Error("unsupported backup");
   const entries = Object.entries(manifest.data).filter(([key, value]) => isCielStorageKey(key) && typeof value === "string") as [string, string][];
-  // 仓储统一负责失败回滚与回读校验：任何一项不一致都恢复旧值。
-  return await restoreStorageEntries(entries);
+  // 完整还原：本机不在备份里的 Ciel 键也要清掉，否则旧项目/旧设置会残留（A14）。
+  const incoming = new Set(entries.map(([key]) => key));
+  const stale = collectBackupEntries().map(({ key }) => key).filter((key) => !incoming.has(key));
+  // 仓储统一负责写入/删除的原子提交、失败回滚与回读校验：任何一项不一致都恢复旧值。
+  return await restoreStorageEntries(entries, stale);
 }

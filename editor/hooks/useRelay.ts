@@ -30,6 +30,8 @@ async function preview(url: string, signal: AbortSignal): Promise<string> {
 
 export function useRelay(source: RelaySource, autoStart: boolean, port: number, onFail: (message: string) => void) {
   const [enabled, setEnabled] = useState(autoStart);
+  // D10：设置页切换 autoStart 后即时生效，而不只是当首次挂载的初始值。
+  useEffect(() => { setEnabled(autoStart); }, [autoStart]);
   const changed = useRef(0);
   const failRef = useRef(onFail);
   useEffect(() => { failRef.current = onFail; });

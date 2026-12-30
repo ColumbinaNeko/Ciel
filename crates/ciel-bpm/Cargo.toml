@@ -1,6 +1,6 @@
 [package]
 name = "ciel-bpm"
-version = "1.0.0-alpha.4"
+version = "1.0.0-alpha.5"
 edition = "2021"
 rust-version = "1.77"
 description = "BPM/offset detection for Ciel: independent Rust port of the Timing Analyzer 0.32.4 algorithm"

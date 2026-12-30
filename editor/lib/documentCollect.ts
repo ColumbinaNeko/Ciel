@@ -60,7 +60,8 @@ export function isAuxSlotDirty(docKey: string, slots: Pick<DocumentSlotState, "t
 export function suiteWithCreatedDiffs(suite: SongSet | null, createdDiffs: readonly CreatedDocInfo[]): SongSet | null {
   if (!suite || !createdDiffs.length) return suite;
   const seen = new Set(suite.diffs.map((d) => d.file));
-  const extra = createdDiffs.filter((c) => !seen.has(c.diff.file) && !seen.has(c.file)).map((c) => ({ ...c.diff, rate: c.rate }));
+  // draftId 让保存后的难度保持与创建草稿的稳定关联：改名后也不会把旧草稿认成新难度重复加载（C8）。
+  const extra = createdDiffs.filter((c) => !seen.has(c.diff.file) && !seen.has(c.file)).map((c) => ({ ...c.diff, rate: c.rate, draftId: c.id }));
   return extra.length ? { ...suite, diffs: [...suite.diffs, ...extra] } : suite;
 }
 

@@ -12,6 +12,13 @@ export function isMemoryRateId(name: string): boolean {
   return typeof name === "string" && name.startsWith("ciel-memory-");
 }
 
+/** 草稿 id（ciel-memory-<suffix>）对应的保存文件名（ciel-rate-<suffix>.osu）；非标准旧 id 返回 null。
+ *  保存后曲库扫描得到的 SongDiff 不带 rate/draftId，仍可用这个文件名回认草稿（C8）。 */
+export function rateFileNameFromDraftId(id: string): string | null {
+  if (typeof id !== "string" || !/^ciel-memory-[0-9a-z]+-\d+$/.test(id)) return null;
+  return "ciel-rate-" + id.slice("ciel-memory-".length) + ".osu";
+}
+
 /** 为新建 Rate 生成合法且不与 taken（大小写不敏感）冲突的目标文件名。 */
 export function makeRateFileName(taken: ReadonlySet<string>, seq: number, now: number = Date.now()): { file: string; seq: number } {
   const lower = new Set<string>();

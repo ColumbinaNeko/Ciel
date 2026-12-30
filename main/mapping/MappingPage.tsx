@@ -9,7 +9,7 @@ type Section = "new" | "merge" | "convert" | "marathon";
 const SECTIONS: Section[] = ["new", "merge", "convert", "marathon"];
 
 /** Projects hub: creation, merging, conversion and marathon workflows live here. */
-export default function MappingPage({ onCreateProject, sets = [], onCreateMergedPack, onConcatMarathon, onImportFormat }: { onCreateProject?: () => void; sets?: readonly SongSet[]; onCreateMergedPack?: (pack: MergedPackInput) => boolean | void | Promise<boolean | void>; onConcatMarathon?: (entries: MarathonEntry[], gapMs: number, meta: MarathonMeta) => void | Promise<void>; onImportFormat?: (file: File) => void | Promise<void> }) {
+export default function MappingPage({ onCreateProject, sets = [], onCreateMergedPack, onConcatMarathon, onImportFormat }: { onCreateProject?: () => void; sets?: readonly SongSet[]; onCreateMergedPack?: (pack: MergedPackInput) => boolean | void | Promise<boolean | void>; onConcatMarathon?: (entries: MarathonEntry[], gapMs: number, meta: MarathonMeta, signal?: AbortSignal) => void | Promise<void>; onImportFormat?: (file: File) => void | Promise<void> }) {
   const lang = useAppLanguage();
   const tr = (key: AppMessageKey, params?: Record<string, string | number>) => translateApp(lang, key, params);
   const [section, setSection] = useState<Section>("new");
@@ -49,7 +49,7 @@ export default function MappingPage({ onCreateProject, sets = [], onCreateMerged
           ) : section === "merge" ? (
             <MergePackPanel sets={sets} onCreate={onCreateMergedPack} />
           ) : section === "marathon" && onConcatMarathon ? (
-            <MarathonPanel sets={sets} onCreate={(entries, gapMs, meta) => onConcatMarathon?.(entries, gapMs, meta)} />
+            <MarathonPanel sets={sets} onCreate={(entries, gapMs, meta, signal) => onConcatMarathon?.(entries, gapMs, meta, signal)} />
           ) : (
             <button className="cm-map-action" disabled title={tr("mapping.comingSoon")}>{tr("mapping.comingSoon")}</button>
           )}

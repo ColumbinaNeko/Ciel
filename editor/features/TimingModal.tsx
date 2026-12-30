@@ -10,7 +10,7 @@ import { useMetronome } from "../hooks/useMetronome";
 import { formatTime, sortedPoints } from "../lib/timing";
 import { activeTimingStateAt, makeGreenPoint, makeRedPoint, svToBeatLength } from "../lib/timingEdit";
 import { Modal } from "../components/ui/Modal";
-import { Button, Chip, Field, NumberInput, PrecisionNumberInput, SegmentedControl, Surface, Toggle } from "../components/ui/Controls";
+import { Button, Chip, DraftNumberInput, Field, NumberInput, PrecisionNumberInput, SegmentedControl, Surface, Toggle } from "../components/ui/Controls";
 import { formatUiNumber } from "../lib/formatUiNumber";
 import { SvPresets } from "../components/ui/SvPresets";
 import { InfoTip } from "../components/ui/Tooltip";
@@ -371,7 +371,7 @@ export const TimingModal = memo(function TimingModal({
                 <InfoTip content={t("waveCompare.info")} />
               </div>
               <div className="mt-2 min-h-0 flex-1">
-                <WaveformComparison audioBuffer={audioBuffer} timeScale={timeScale} timingPoints={timingPoints} getCurrentTime={getCurrentTime} />
+                <WaveformComparison audioBuffer={audioBuffer} timeScale={timeScale} timingPoints={timingPoints} getCurrentTime={getCurrentTime} playing={isPlaying} />
               </div>
             </section>
     </>
@@ -461,27 +461,27 @@ function PointRow({ point: p, index, expanded, selected, onExpand, onSelect, can
         <div className="flex flex-col gap-3 border-t border-white/[0.08] ce-tool-field px-3 py-3">
           <div className="flex flex-wrap items-end gap-2">
             <Field stack label={t("timing.timeMs")}>
-              <NumberInput value={p.time} step={0.001} onChange={(e) => onUpdate({ time: Number(e.target.value) || 0 })} className="w-28" />
+              <DraftNumberInput value={p.time} step={0.001} onValueChange={(v) => { if (v !== p.time) onUpdate({ time: v }); }} className="w-28" />
             </Field>
             {red ? (
               <>
                 <Field stack label="BPM">
-                  <PrecisionNumberInput value={p.bpm} step={0.01} min={1} onValueChange={(v) => onUpdate({ bpm: Math.max(1, v || 1) })} className="w-24" />
+                  <PrecisionNumberInput value={p.bpm} step={0.01} min={1} onValueChange={(v) => { if (Number.isFinite(v) && v >= 1 && v !== p.bpm) onUpdate({ bpm: v }); }} className="w-24" />
                 </Field>
                 <Field stack label={t("timing.meter")}>
-                  <NumberInput value={p.meter} step={1} min={1} max={16} onChange={(e) => onUpdate({ meter: Math.max(1, Math.round(Number(e.target.value) || 4)) })} className="w-16" />
+                  <DraftNumberInput value={p.meter} step={1} min={1} max={16} onValueChange={(raw) => { const v = Math.round(raw); if (v >= 1 && v <= 16 && v !== p.meter) onUpdate({ meter: v }); }} className="w-16" />
                 </Field>
               </>
             ) : (
               <>
                 <Field stack label="SV ×">
-                  <PrecisionNumberInput value={p.sv} step={0.05} min={0.01} max={10} onValueChange={(v) => onUpdate({ sv: clampSv(v || 1) })} className="w-20" />
+                  <PrecisionNumberInput value={p.sv} step={0.05} min={0.01} max={10} onValueChange={(v) => { if (Number.isFinite(v) && v > 0 && v !== p.sv) onUpdate({ sv: clampSv(v) }); }} className="w-20" />
                 </Field>
                 <Field stack label={t("nav.presets")}><SvPresets value={p.sv} onPick={(sv) => onUpdate({ sv })} /></Field>
               </>
             )}
             <Field stack label={t("settings.volume")}>
-              <NumberInput value={p.volume} step={1} min={0} max={100} onChange={(e) => onUpdate({ volume: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) })} className="w-16" />
+              <DraftNumberInput value={p.volume} step={1} min={0} max={100} onValueChange={(raw) => { const v = Math.round(raw); if (v >= 0 && v <= 100 && v !== p.volume) onUpdate({ volume: v }); }} className="w-16" />
             </Field>
           </div>
           <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.08] pt-3">

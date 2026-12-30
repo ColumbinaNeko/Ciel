@@ -233,6 +233,33 @@ export function PrecisionNumberInput({ value, onValueChange, maximumFractionDigi
   );
 }
 
+/** 数值输入草稿：聚焦时保留用户原始文本；清空或只输入 "-" 等瞬时态不回调（避免清空瞬间写入 0/1），失焦后恢复规范化显示。 */
+export function DraftNumberInput({ value, onValueChange, onFocus, onBlur, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange"> & { value: number; onValueChange: (value: number) => void }) {
+  const shown = Number.isFinite(value) ? String(value) : "";
+  const [draft, setDraft] = useState<string | null>(null);
+  const focused = useRef(false);
+  useEffect(() => { if (!focused.current) setDraft(null); }, [shown]);
+  return (
+    <NumberInput
+      {...props}
+      value={draft ?? shown}
+      onFocus={(e) => { focused.current = true; setDraft(shown); onFocus?.(e); }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        setDraft(raw);
+        if (raw.trim() === "") return;
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) onValueChange(parsed);
+      }}
+      onBlur={(e) => {
+        focused.current = false;
+        setDraft(null);
+        onBlur?.(e);
+      }}
+    />
+  );
+}
+
 export function Surface({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <div className={"ui-surface " + className}>{children}</div>;
 }

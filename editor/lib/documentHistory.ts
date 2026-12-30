@@ -25,10 +25,44 @@ export function clearOtherHistories<T extends { doc: string }>(book: DocumentHis
   }
 }
 
-/** 记录一条编辑前快照；没有 doc 的快照忽略。成功入栈返回 true。 */
+/** 项目级恢复后只保留仍存在的文档历史栈（删掉已不存在难度的撤销/重做）。 */
+export function keepOnlyHistories<T extends { doc: string }>(book: DocumentHistory<T>, docs: ReadonlySet<string>): void {
+  for (const key of Object.keys(book)) {
+    if (!docs.has(key)) delete book[key];
+  }
+}
+
+/** 稳定序列化（对象键排序、忽略 undefined 字段），用于比较两份快照是否真的不同。 */
+function stableSnapshotKey(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
+  if (Array.isArray(value)) return "[" + value.map(stableSnapshotKey).join(",") + "]";
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).filter((key) => record[key] !== undefined).sort();
+  return "{" + keys.map((key) => JSON.stringify(key) + ":" + stableSnapshotKey(record[key])).join(",") + "}";
+}
+
+/** 两份快照内容是否一致：键顺序、undefined 字段不算差异。 */
+export function sameSnapshotContent(a: unknown, b: unknown): boolean {
+  return stableSnapshotKey(a) === stableSnapshotKey(b);
+}
+
+/** 连续输入合并窗口：同一文档、同一字段在窗口内的连续修改共用一步撤销（改名 20 字符只占 1 步）。 */
+export function withinUndoCoalesceWindow(
+  last: { doc: string; key: string; at: number } | null | undefined,
+  doc: string,
+  key: string,
+  now: number,
+  windowMs = 900,
+): boolean {
+  return !!last && last.doc === doc && last.key === key && now - last.at >= 0 && now - last.at < windowMs;
+}
+
+/** 记录一条编辑前快照；没有 doc 的快照或与栈顶内容相同的快照忽略（无变化不入栈）。成功入栈返回 true。 */
 export function recordUndoSnapshot<T extends { doc: string }>(book: DocumentHistory<T>, snap: T | null, limit = 100): boolean {
   if (!snap || !snap.doc) return false;
   const h = historyFor(book, snap.doc);
+  const top = h.past[h.past.length - 1];
+  if (top !== undefined && sameSnapshotContent(top, snap)) return false;
   h.past.push(snap);
   if (h.past.length > limit) h.past.shift();
   h.future = [];

@@ -477,6 +477,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
   const boxAutoLastAtRef = useRef(0);
   const boxAutoTargetRef = useRef<number | null>(null);
   const boxCapturedRef = useRef(false);
+  /** 鼠标手势（框选/移动音符/拉伸或放置长条）是否已对画布设置 pointer capture（E5）。 */
+  const gestureCapturedRef = useRef(false);
   const contactsRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const panRef = useRef<{
     time: number;
@@ -506,11 +508,17 @@ export function ManiaEditor(props: ManiaEditorProps) {
   }, [invalidate]);
 
   useEffect(() => {
+    // 失焦时一并复位鼠标手势的捕获标记（useEditorKeys 会清拖动引用），避免残留到下一次 pointerup。
+    const onWindowBlur = () => {
+      cancelClipDrag();
+      gestureCapturedRef.current = false;
+      boxCapturedRef.current = false;
+    };
     window.addEventListener("dragend", cancelClipDrag);
-    window.addEventListener("blur", cancelClipDrag);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("dragend", cancelClipDrag);
-      window.removeEventListener("blur", cancelClipDrag);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [cancelClipDrag]);
 
@@ -2251,21 +2259,33 @@ export function ManiaEditor(props: ManiaEditorProps) {
     return canvasPointFromClient(event.clientX, event.clientY, rect, boxRef.current);
   };
 
+  /** E9：按列缓存音符分桶（notes/keyCount 变化才重建）；命中测试只扫目标列，不再每次鼠标移动全表扫描。 */
+  const columnBucketsRef = useRef<{ notes: readonly ManiaNote[]; keyCount: number; buckets: ManiaNote[][] } | null>(null);
+  const notesInColumn = (column: number): ManiaNote[] => {
+    const { notes, keyCount } = latestRef.current;
+    const cached = columnBucketsRef.current;
+    if (cached && cached.notes === notes && cached.keyCount === keyCount) return cached.buckets[column] ?? [];
+    const buckets: ManiaNote[][] = Array.from({ length: Math.max(1, keyCount) }, () => []);
+    for (const note of notes) { if (note.column >= 0 && note.column < buckets.length) buckets[note.column].push(note); }
+    columnBucketsRef.current = { notes, keyCount, buckets };
+    return buckets[column] ?? [];
+  };
   const noteUnder = (
     x: number,
     y: number,
     tolerance = 0,
     skipId?: string,
   ): ManiaNote | null => {
-    const { notes, keyCount } = latestRef.current;
+    const { keyCount } = latestRef.current;
     const hitColumn = columnForX(x);
-    if (hitColumn < 0) return null;
+    if (hitColumn < 0 || hitColumn >= keyCount) return null;
     const { laneWidth, originX } = laneLayout();
     let closest: ManiaNote | null = null;
     let closestGap = Infinity;
-    for (let i = notes.length - 1; i >= 0; i--) {
-      const note = notes[i];
-      if (note.column !== hitColumn || note.column >= keyCount || note.id === skipId) continue;
+    const columnNotes = notesInColumn(hitColumn);
+    for (let i = columnNotes.length - 1; i >= 0; i--) {
+      const note = columnNotes[i];
+      if (note.id === skipId) continue;
       const bounds = noteBox(note, laneWidth, originX);
       if (!bounds) continue;
       if (
@@ -2289,15 +2309,16 @@ export function ManiaEditor(props: ManiaEditorProps) {
   // 长条远端：拖着改长度。判定区是逻辑末端周围几像素，加上无皮肤尾帽时自己画的帽子；
   // 不按皮肤尾图的大小算，最多伸进身体一半，剩下的长条本体仍然抓的是整根音符。
   const tailUnder = (x: number, y: number): ManiaNote | null => {
-    const { notes, keyCount } = latestRef.current;
+    const { keyCount } = latestRef.current;
     const hitColumn = columnForX(x);
     if (hitColumn < 0 || hitColumn >= keyCount) return null;
     const up = latestRef.current.upscroll === true;
     const touch = latestRef.current.mobile && fingerSessionRef.current;
     const reach = tailOverhang(skinColumnsRef.current[hitColumn]);
-    for (let i = notes.length - 1; i >= 0; i--) {
-      const note = notes[i];
-      if (note.column !== hitColumn || note.endTime === undefined || note.endTime <= note.startTime) {
+    const columnNotes = notesInColumn(hitColumn);
+    for (let i = columnNotes.length - 1; i >= 0; i--) {
+      const note = columnNotes[i];
+      if (note.endTime === undefined || note.endTime <= note.startTime) {
         continue;
       }
       const yEnd = yForTime(note.endTime);
@@ -2611,6 +2632,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
         box.applied = true;
         applyBoxSelection(box);
       }
+      invalidate();
       return;
     }
 
@@ -2637,6 +2659,7 @@ export function ManiaEditor(props: ManiaEditorProps) {
       if (Math.abs(x - grab.startX) > 3 || Math.abs(y - grab.startY) > 3) {
         grab.moved = true;
       }
+      invalidate();
       return;
     }
 
@@ -2651,14 +2674,15 @@ export function ManiaEditor(props: ManiaEditorProps) {
         const shortest = stepToSnap(hold.startTime, timingPoints, effectiveSnapDivisor(view), 1);
         hold.currentTime = Math.max(hold.currentTime, shortest);
       }
+      invalidate();
       return;
     }
     const hoveredEnd = latestRef.current.readOnly ? null : endHandleUnder(x, y);
     if (hoverEndIdRef.current !== (hoveredEnd?.id ?? null)) {
       hoverEndIdRef.current = hoveredEnd?.id ?? null;
+      setEndHover(!!hoveredEnd);
       invalidate();
     }
-    setEndHover(!!hoveredEnd);
   };
 
   const handleUp = (event: React.MouseEvent) => {
@@ -2837,8 +2861,11 @@ export function ManiaEditor(props: ManiaEditorProps) {
     pointerPosRef.current.inside = false;
     setEndHover(false);
     hoverEndIdRef.current = null;
-    holdDragRef.current = null;
-    grabDragRef.current = null;
+    // 已捕获指针的手势不会因真正离开画布而中断（pointerleave 在捕获期间被抑制）；这里只清理未捕获的残留。
+    if (!gestureCapturedRef.current) {
+      holdDragRef.current = null;
+      grabDragRef.current = null;
+    }
     if (!boxCapturedRef.current) {
       boxDragRef.current = null;
       boxAutoscrollRef.current = null;
@@ -2855,6 +2882,9 @@ export function ManiaEditor(props: ManiaEditorProps) {
       boxDragRef.current = null;
       boxAutoscrollRef.current = null;
       hoverEndIdRef.current = null;
+      // 右键取消也要复位捕获标记，否则会残留到下一次 pointerup 才清。
+      gestureCapturedRef.current = false;
+      boxCapturedRef.current = false;
       setEndHover(false);
       invalidate();
       return;
@@ -2884,10 +2914,11 @@ export function ManiaEditor(props: ManiaEditorProps) {
     invalidate();
     if (event.pointerType === "mouse") {
       handleDown(event);
-      if (boxDragRef.current) {
+      if (boxDragRef.current || holdDragRef.current || grabDragRef.current) {
         try {
           event.currentTarget.setPointerCapture(event.pointerId);
-          boxCapturedRef.current = true;
+          gestureCapturedRef.current = true;
+          boxCapturedRef.current = boxDragRef.current !== null;
         } catch {
         }
       }
@@ -2945,11 +2976,12 @@ export function ManiaEditor(props: ManiaEditorProps) {
     // Playback already repaints every frame. Skip passive LN hit tests only.
     if (suppressTailHover && event.pointerType === "mouse" && !event.buttons &&
         !boxDragRef.current && !grabDragRef.current && !holdDragRef.current) return;
-    invalidate();
     if (event.pointerType === "mouse") {
+      // E9：鼠标移动不再无条件重绘；只有拖动预览或 hover 目标变化才 invalidate（见 handleMove）。
       handleMove(event);
       return;
     }
+    invalidate();
     const contacts = contactsRef.current;
     if (contacts.has(event.pointerId)) {
       contacts.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -2993,7 +3025,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
   const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
     invalidate();
     if (event.pointerType === "mouse") {
-      if (boxCapturedRef.current) {
+      if (gestureCapturedRef.current) {
+        gestureCapturedRef.current = false;
         boxCapturedRef.current = false;
         try {
           event.currentTarget.releasePointerCapture(event.pointerId);
@@ -3045,16 +3078,19 @@ export function ManiaEditor(props: ManiaEditorProps) {
 
   const handlePointerCancel = (event: React.PointerEvent<HTMLCanvasElement>) => {
     invalidate();
-    const action = pointerCancelAction(event.pointerType, boxCapturedRef.current);
-    if (action === "end-box-select") {
+    if (pointerCancelAction(event.pointerType) === "end-gesture") {
+      gestureCapturedRef.current = false;
       boxCapturedRef.current = false;
       boxDragRef.current = null;
       boxAutoscrollRef.current = null;
       boxAutoLastAtRef.current = 0;
       boxAutoTargetRef.current = null;
+      holdDragRef.current = null;
+      grabDragRef.current = null;
+      hoverEndIdRef.current = null;
+      setEndHover(false);
       return;
     }
-    if (action === "ignore") return;
     contactsRef.current.delete(event.pointerId);
     if (panRef.current) deliverQueuedSeek();
     panRef.current = null;
@@ -3365,6 +3401,8 @@ export function ManiaEditor(props: ManiaEditorProps) {
         className={"block h-full w-full touch-none " + cursorClass}
         onBlur={(event) => {
           delete event.currentTarget.dataset.pointerFocus;
+          gestureCapturedRef.current = false;
+          boxCapturedRef.current = false;
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -3372,6 +3410,10 @@ export function ManiaEditor(props: ManiaEditorProps) {
         onPointerCancel={handlePointerCancel}
         onLostPointerCapture={(event) => {
           if (contactsRef.current.has(event.pointerId)) handlePointerCancel(event);
+          else {
+            gestureCapturedRef.current = false;
+            boxCapturedRef.current = false;
+          }
         }}
         onPointerLeave={handlePointerLeave}
         onWheel={handleWheel}

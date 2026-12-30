@@ -17,6 +17,8 @@ export type MediaAudioElement = {
   readonly paused: boolean;
   readonly ended?: boolean;
   readonly seeking?: boolean;
+  /** 0 = HAVE_NOTHING；>= 1 表示已有元数据，可直接定位而不必等 loadedmetadata。 */
+  readonly readyState?: number;
   readonly error?: { readonly code?: number; readonly message?: string } | null;
   play(): Promise<void> | void;
   pause(): void;
@@ -33,12 +35,23 @@ export type PlayOptions = {
   owner?: MediaOwner;
   /** "preview" 从 previewTimeMs 起播，"start"（默认）从头起播。 */
   start?: "start" | "preview";
+  /** 直接指定起播位置（原始音频毫秒，已含 timeScale）；有限值时优先于 start/preview。
+   *  元数据未就绪时先记入 pendingSeekMs，loadedmetadata 落位成功后才调用 audio.play()，避免先从曲首出声。 */
+  startAtMs?: number;
 };
+
+ /** seek 的结果：失败时调用方不得把时钟/画面锁到目标位置，原 pendingSeek 仍保留。 */
+ export type SeekResult =
+  | { ok: true; targetMs: number }
+  | { ok: false; reason: "no-audio" | "invalid" | "failed" };
 
 /** 队列变化监听器：成员、顺序或 currentKey 变化时收到新的不可变队列对象。 */
 export type MediaQueueListener = (queue: PlayQueue<MediaTrack>) => void;
 
 const DEFAULT_VOLUME = 1;
+/** loadedmetadata 落位失败时的最大重试次数与间隔；耗尽后从元素当前位置兜底起播，避免起播永久挂起。 */
+const PENDING_SEEK_MAX_RETRIES = 3;
+const PENDING_SEEK_RETRY_MS = 50;
 
 function toDurationMs(audio: MediaAudioElement): number {
   const seconds = audio.duration;
@@ -89,6 +102,11 @@ export class MediaService {
   private fadeLevelValue = 1;
   /** 新音源的起播位置（毫秒）；元数据就绪前先记下，loadedmetadata 时再落到元素上。 */
   private pendingSeekMs: number | null = null;
+  /** 起播等元数据落位的播放 token；loadedmetadata 成功落位后再调用 startPlayback。 */
+  private pendingStartToken: number | null = null;
+  /** loadedmetadata 落位失败后的有限重试计数与定时器（兜底起播，避免永久挂在 pendingStartToken）。 */
+  private pendingSeekRetry = 0;
+  private pendingSeekRetryTimer: ReturnType<typeof setTimeout> | null = null;
   /** 显式 seek 生效等待 decoder 完成的截止时刻（performance.now 时间轴）；0 表示没有待完成的 seek。 */
   private seekInFlightUntil = 0;
   private snapshot: MediaSnapshot;
@@ -148,14 +166,18 @@ export class MediaService {
     const owner = opts.owner ?? this.snapshot.owner;
     if (owner !== "editor") this.setTimeScale(track.rate ?? 1);
     const preview = track.previewTimeMs;
-    const startMs =
-      opts.start === "preview" && typeof preview === "number" && Number.isFinite(preview)
+    const explicitStart = typeof opts.startAtMs === "number" && Number.isFinite(opts.startAtMs) ? Math.max(0, Math.round(opts.startAtMs)) : null;
+    const startMs = explicitStart !== null
+      ? explicitStart
+      : opts.start === "preview" && typeof preview === "number" && Number.isFinite(preview)
         ? Math.max(0, preview) * this.timeScaleValue
         : 0;
     const url = track.audioUrl?.trim() ?? "";
 
     if (url.length === 0) {
       this.pendingSeekMs = null;
+      this.pendingStartToken = null;
+      this.clearPendingSeekRetry();
       const previous = this.audio;
       if (previous) {
         try {
@@ -170,7 +192,9 @@ export class MediaService {
     }
 
     const audio = this.ensureAudio();
-    this.pendingSeekMs = startMs > 0 ? startMs : null;
+    this.pendingStartToken = null;
+    this.pendingSeekMs = null;
+    this.clearPendingSeekRetry();
     try {
       audio.pause();
     } catch {
@@ -178,19 +202,28 @@ export class MediaService {
     }
     audio.src = url;
     if (typeof audio.load === "function") audio.load();
+    const metadataReady = typeof audio.readyState === "number" && audio.readyState >= 1;
     try {
       audio.currentTime = startMs / 1000;
     } catch {
       /* 个别浏览器要等 loadedmetadata 才能定位 */
     }
+    if (startMs > 0 && !metadataReady) this.pendingSeekMs = startMs;
     this.applyRate(audio);
     this.commit({ owner, track, playing: false, positionMs: startMs, durationMs: 0, volume: this.volume, playbackRate: this.playbackRateValue, preservesPitch: this.preservesPitchValue, error: null });
     if (token !== this.token) return; // 订阅回调里又发起了新操作
+    // 未就绪先落位再播放：等 loadedmetadata 把 pendingSeek 应用成功后，再开始出声。
+    if (startMs > 0 && !metadataReady) {
+      this.pendingStartToken = token;
+      return;
+    }
     this.startPlayback(audio, token);
   }
 
   pause(): void {
     this.token++;
+    this.pendingStartToken = null;
+    this.clearPendingSeekRetry();
     const audio = this.audio;
     if (audio) {
       try {
@@ -210,6 +243,8 @@ export class MediaService {
       this.pause();
       return;
     }
+    // 起播正在等元数据把 pendingSeek 落位：不要绕过定位直接从当前位置出声。
+    if (this.pendingStartToken !== null) return;
     const audio = this.audio;
     const track = this.snapshot.track;
     const url = track?.audioUrl?.trim() ?? "";
@@ -234,6 +269,8 @@ export class MediaService {
   stop(): void {
     this.token++;
     this.pendingSeekMs = null;
+    this.pendingStartToken = null;
+    this.clearPendingSeekRetry();
     const audio = this.audio;
     if (audio) {
       try {
@@ -246,16 +283,18 @@ export class MediaService {
     this.commit({ owner: null, track: null, playing: false, positionMs: 0, durationMs: 0, volume: this.volume, playbackRate: this.playbackRateValue, preservesPitch: this.preservesPitchValue, error: null });
   }
 
-  /** 定位到毫秒位置；已知时长时把目标夹在 [0, duration] 内。 */
-  seek(ms: number): void {
+  /** 定位到毫秒位置；已知时长时把目标夹在 [0, duration] 内。
+   *  返回结果：失败时不改快照位置、不设 seek 等待锁、不清尚未应用的 pendingSeek。 */
+  seek(ms: number): SeekResult {
     const audio = this.audio;
-    if (!audio || this.snapshot.track === null || !Number.isFinite(ms)) return;
+    if (!audio || this.snapshot.track === null) return { ok: false, reason: "no-audio" };
+    if (!Number.isFinite(ms)) return { ok: false, reason: "invalid" };
     const target = Math.round(clampMs(ms, toDurationMs(audio)));
     const fromMs = toPositionMs(audio);
     try {
       audio.currentTime = target / 1000;
     } catch {
-      return;
+      return { ok: false, reason: "failed" };
     }
     this.pendingSeekMs = null; // 显式定位成功后优先于尚未应用的预览起点
     this.seekInFlightUntil = Math.abs(target - fromMs) > 1 ? performance.now() + 1500 : 0;
@@ -263,6 +302,7 @@ export class MediaService {
     if (import.meta.env?.DEV && typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("ciel:dev-seek", { detail: target }));
     }
+    return { ok: true, targetMs: target };
   }
 
   /** 播放倍率（0.25..4），仅改变试听速度，不改谱面数据。 */
@@ -329,23 +369,6 @@ export class MediaService {
     }
   }
 
-  /**
-   * 宣告某个区域接管媒体：当前 owner 不同且正在播放时先暂停，再更新 owner。
-   * 暂停保留当前曲目供界面展示。
-   */
-  requestFocus(owner: MediaOwner): void {
-    if (this.snapshot.owner === owner) return;
-    if (this.snapshot.playing) this.pause();
-    this.commit({ ...this.snapshot, owner });
-  }
-
-  /** 当前 owner 主动交还控制权：只在匹配时暂停并清空 owner，曲目仍保留展示。 */
-  releaseFocus(owner: MediaOwner): void {
-    if (this.snapshot.owner !== owner) return;
-    if (this.snapshot.playing) this.pause();
-    this.commit({ ...this.snapshot, owner: null });
-  }
-
   // ---- 控制权与场景流转 ----
 
   /**
@@ -366,7 +389,7 @@ export class MediaService {
     scenes.enterEditor(this);
   }
 
-  /** 退出编辑器回曲库：播放中则只交接 owner；暂停且有音源则从预览点起播；无音源则不播放。规则见 media/scenes.ts。 */
+  /** 退出编辑器回曲库：只把 owner 交回 library；播放/暂停状态、进度与音源原样保留（不会自动起播预览）。规则见 media/scenes.ts。 */
   exitEditor(): void {
     scenes.exitEditor(this);
   }
@@ -421,12 +444,14 @@ export class MediaService {
       ? updateQueueItem(this.queue, track)
       : pushQueueFront(this.queue, track);
     this.commitQueue(withQueueCurrent(next, track.id));
-    this.play(track, { owner: opts.owner ?? "library", start: opts.start ?? "start" });
+    this.play(track, { owner: opts.owner ?? "library", start: opts.start ?? "start", startAtMs: opts.startAtMs });
   }
 
   /**
    * 在内部队列上环形步进并播放：next = 当前项的后一项（队尾→队首）；previous = 前一项（队首→队尾）。
    * 当前项缺失或不在队列时：next 从队首、previous 从队尾；空队列直接返回（不播放、不改快照）。
+   * 队列里只有同一音源（单曲或同音频多难度）时，next/previous 回绕重播当前项而不是无响应；
+   * 顺序模式（sequential）下若还有不同音源，正常边界仍不重播。
    * 步进本身 O(1)（Map 下标 + 取模）；owner 默认 "library"、start 默认 "start"，可用 opts 覆盖。
    */
   stepQueue(direction: QueueDirection, opts: PlayOptions = {}): void {
@@ -435,11 +460,17 @@ export class MediaService {
     const dir = direction === "next" ? 1 : -1;
     const currentIndex = this.queue.currentKey !== null ? this.queue.indexByKey.get(this.queue.currentKey) ?? -1 : -1;
     const from = currentIndex >= 0 ? currentIndex : (direction === "next" ? -1 : items.length);
-    const index = this.findDistinctStep(from, dir, this.playModeValue !== "sequential");
+    let index = this.findDistinctStep(from, dir, this.playModeValue !== "sequential");
+    if (index < 0 && currentIndex >= 0) {
+      // 没有别的音源可选（单曲/同音频多难度）：回绕重播当前项，避免“下一首/上一首”毫无响应。
+      const currentAudioKey = this.audioKeyOf(this.snapshot.track ?? items[currentIndex]);
+      const sameAudioOnly = items.every((item) => this.audioKeyOf(item) === currentAudioKey);
+      if (this.playModeValue !== "sequential" || sameAudioOnly) index = currentIndex;
+    }
     if (index < 0) return;
     const item = items[index];
     this.commitQueue(withQueueCurrent(this.queue, this.queue.keyOf(item)));
-    this.play(item, { owner: opts.owner ?? "library", start: opts.start ?? "start" });
+    this.play(item, { owner: opts.owner ?? "library", start: opts.start ?? "start", startAtMs: opts.startAtMs });
   }
 
   /** 播放模式：顺序 / 单曲循环 / 列表循环。 */
@@ -498,6 +529,8 @@ export class MediaService {
   dispose(): void {
     this.token++;
     this.pendingSeekMs = null;
+    this.pendingStartToken = null;
+    this.clearPendingSeekRetry();
     const audio = this.audio;
     if (audio) {
       this.unbind(audio);
@@ -528,15 +561,23 @@ export class MediaService {
     let positionMs = this.snapshot.positionMs;
     if (this.pendingSeekMs !== null) {
       const target = clampMs(this.pendingSeekMs, durationMs);
-      this.pendingSeekMs = null;
       try {
         audio.currentTime = target / 1000;
+        this.pendingSeekMs = null;
+        this.clearPendingSeekRetry();
+        positionMs = Math.round(target);
       } catch {
-        /* 元数据刚就绪，保持快照进度即可 */
+        /* 落位失败：保留 pendingSeek 并安排有限重试；耗尽后带 pendingStart 兜底起播，避免永久挂起。 */
+        this.schedulePendingSeekRetry();
       }
-      positionMs = Math.round(target);
     }
     this.commit({ ...this.snapshot, positionMs, durationMs });
+    // 起播曾因未就绪而等待：pendingSeek 已落位（或已被显式 seek 成功取代）后才开始播放。
+    const deferred = this.pendingStartToken;
+    if (deferred !== null && this.pendingSeekMs === null) {
+      this.pendingStartToken = null;
+      if (deferred === this.token) this.startPlayback(audio, deferred);
+    }
   };
 
   private readonly onDurationChange = (): void => {
@@ -619,6 +660,57 @@ export class MediaService {
   };
 
   // ---- 内部辅助 ----
+
+  private clearPendingSeekRetry(): void {
+    if (this.pendingSeekRetryTimer !== null) {
+      clearTimeout(this.pendingSeekRetryTimer);
+      this.pendingSeekRetryTimer = null;
+    }
+    this.pendingSeekRetry = 0;
+  }
+
+  /** loadedmetadata 落位失败后的兜底：有限次重试 currentTime，仍失败则放弃定位并照常起播，避免永久挂起。 */
+  private schedulePendingSeekRetry(): void {
+    const token = this.pendingStartToken;
+    if (token === null || this.pendingSeekRetryTimer !== null) return;
+    if (this.pendingSeekRetry >= PENDING_SEEK_MAX_RETRIES) {
+      this.pendingSeekMs = null;
+      this.clearPendingSeekRetry();
+      const audio = this.audio;
+      const deferred = this.pendingStartToken;
+      this.pendingStartToken = null;
+      if (audio && deferred !== null && deferred === this.token) {
+        this.commit({ ...this.snapshot, positionMs: toPositionMs(audio), durationMs: toDurationMs(audio) });
+        this.startPlayback(audio, deferred);
+      }
+      return;
+    }
+    this.pendingSeekRetry += 1;
+    this.pendingSeekRetryTimer = setTimeout(() => {
+      this.pendingSeekRetryTimer = null;
+      if (this.token !== token || this.pendingStartToken !== token) return;
+      const audio = this.audio;
+      if (!audio) return;
+      if (this.pendingSeekMs !== null) {
+        const target = clampMs(this.pendingSeekMs, toDurationMs(audio));
+        try {
+          audio.currentTime = target / 1000;
+          this.pendingSeekMs = null;
+          this.pendingSeekRetry = 0;
+          this.commit({ ...this.snapshot, positionMs: Math.round(target), durationMs: toDurationMs(audio) });
+        } catch {
+          /* 仍失败：下面继续重试或进入兜底 */
+        }
+      }
+      if (this.pendingSeekMs !== null) {
+        this.schedulePendingSeekRetry();
+        return;
+      }
+      const deferred = this.pendingStartToken;
+      this.pendingStartToken = null;
+      if (deferred !== null && deferred === this.token) this.startPlayback(audio, deferred);
+    }, PENDING_SEEK_RETRY_MS);
+  }
 
   private ensureAudio(): MediaAudioElement {
     const existing = this.audio;

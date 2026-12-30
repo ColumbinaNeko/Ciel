@@ -41,6 +41,7 @@ class FakeAudio {
     this._currentTime = 0;
     this._paused = true;
     this.duration = 180;
+    this.readyState = 0;
     this.volume = 1;
     this.error = null;
     this.listeners = new Map();
@@ -51,6 +52,8 @@ class FakeAudio {
     this.timeWrites = 0;
     this.removeCalls = [];
     this.rejectNext = [];
+    this.failNextSeek = false;
+    this.failSeek = false;
   }
 
   get src() {
@@ -67,6 +70,10 @@ class FakeAudio {
   set currentTime(value) {
     const next = Number(value);
     if (!Number.isFinite(next)) throw new Error("FakeAudio.currentTime 只接受有限数值");
+    if (this.failSeek || this.failNextSeek) {
+      this.failNextSeek = false;
+      throw new Error("FakeAudio.currentTime seek failed");
+    }
     this._currentTime = next;
     this.timeWrites += 1;
   }
@@ -115,6 +122,7 @@ class FakeAudio {
   }
 
   emit(type) {
+    if (type === "loadedmetadata") this.readyState = 1;
     const group = this.listeners.get(type);
     if (!group) return;
     for (const listener of Array.from(group)) listener({ type, target: this });
@@ -970,6 +978,206 @@ async function runSuites(mediaMod, libraryMod) {
           assert.equal(snap.owner, "library");
           assert.equal(snap.playing, true);
           assert.equal(audio.src, b.audioUrl, "下一首应切到 b 的音频");
+        }),
+      ],
+    },
+
+    // =====================================================================
+    // 3b. 起播定位与 seek 结果（F4/F5）——未就绪先 seek 再播放 / seek 失败不锁时钟
+    // =====================================================================
+    {
+      name: "MediaService 起播定位与 seek 结果（F4/F5）",
+      tests: [
+        t("F4: 元数据未就绪时 play({startAtMs}) 先记 pendingSeek，loadedmetadata 落位后才开始播放", async () => {
+          const rig = makeRig();
+          const { service } = rig;
+          const track = makeTrack("a");
+          service.play(track, { owner: "editor", startAtMs: 5000 });
+          const audio = rig.created[0];
+          assert.equal(service.getSnapshot().positionMs, 5000, "快照应记录目标位置");
+          assert.equal(service.getSnapshot().playing, false, "未就绪时不应先出声");
+          assert.equal(audio.playCalls, 0, "load 后、元数据就绪前不应调用 audio.play()");
+          assert.equal(audio.currentTime, 5, "起播位置应为 startAtMs（毫秒→秒）");
+          await flush();
+          assert.equal(service.getSnapshot().playing, false, "flush 后仍未出声");
+          assert.equal(audio.playCalls, 0);
+          audio.emit("loadedmetadata");
+          await flush();
+          assert.equal(audio.currentTime, 5, "元数据就绪后应落在目标位置");
+          assert.equal(audio.playCalls, 1, "落位后才调用 play()");
+          assert.equal(service.getSnapshot().playing, true);
+          assert.equal(service.getSnapshot().positionMs, 5000);
+          assert.equal(service.getSnapshot().owner, "editor");
+        }),
+
+        t("F4: startAtMs 优先于 preview 且超长时夹到音频时长；已有 metadata 的直接起播", async () => {
+          const rig = makeRig();
+          const { service } = rig;
+          const track = makeTrack("a", { previewTimeMs: 1111 });
+          service.play(track, { owner: "editor", start: "preview", startAtMs: 500000 });
+          const audio = rig.created[0];
+          assert.equal(audio.playCalls, 0);
+          audio.emit("loadedmetadata");
+          await flush();
+          assert.equal(audio.currentTime, 180, "超长 startAtMs 应夹到时长 180s");
+          assert.equal(service.getSnapshot().positionMs, 180000);
+          assert.equal(audio.playCalls, 1);
+
+          const rig2 = makeRig();
+          const { service: service2 } = rig2;
+          const readyAudio = new FakeAudio();
+          readyAudio.readyState = 1;
+          const service3 = new MediaService(() => readyAudio);
+          service3.play(makeTrack("b"), { owner: "editor", startAtMs: 2500 });
+          await flush();
+          assert.equal(readyAudio.currentTime, 2.5);
+          assert.equal(readyAudio.playCalls, 1, "已有 metadata 时应立即播放");
+          assert.equal(service3.getSnapshot().playing, true);
+          assert.equal(rig2.created.length, 0);
+        }),
+
+        t("F5: seek 赋值抛错返回失败结果、不锁时钟也不清原 pendingSeek；成功后返回成功并覆盖 pending", async () => {
+          const rig = makeRig();
+          const { service } = rig;
+          const track = makeTrack("a");
+          service.play(track, { owner: "editor", startAtMs: 5000 });
+          const audio = rig.created[0];
+          audio.failNextSeek = true;
+          const failed = service.seek(9000);
+          assert.equal(failed.ok, false, "赋值抛错应返回失败结果");
+          assert.equal(service.getSnapshot().positionMs, 5000, "失败时快照位置不应锁到未成功的目标");
+          assert.equal(service.isSeekInFlight(), false, "失败不应开始 seek 等待锁");
+          audio.emit("loadedmetadata");
+          await flush();
+          assert.equal(audio.currentTime, 5, "原 pendingSeek(5000) 不应被失败的 seek 清掉");
+          assert.equal(service.getSnapshot().positionMs, 5000);
+          assert.equal(audio.playCalls, 1, "落位后才开始播放");
+          const ok = service.seek(3000);
+          assert.equal(ok.ok, true, "成功的 seek 应返回成功");
+          assert.equal(service.getSnapshot().positionMs, 3000);
+          assert.equal(audio.currentTime, 3);
+          assert.equal(service.isSeekInFlight(), true, "成功后应有 seek 等待锁");
+          audio.emit("loadedmetadata");
+          await flush();
+          assert.equal(audio.currentTime, 3, "成功 seek 后 pendingSeek 已清，迟到 metadata 不应把位置拨回 5s");
+          assert.equal(service.getSnapshot().positionMs, 3000);
+        }),
+
+        t("F5: 无音源/无曲目/非有限值 seek 返回失败且不改状态", async () => {
+          const rig = makeRig();
+          const { service } = rig;
+          const first = service.seek(1000);
+          assert.equal(first.ok, false);
+          service.play(makeTrack("a"), { owner: "editor" });
+          const audio = rig.created[0];
+          const before = service.getSnapshot();
+          const invalid = service.seek(Number.NaN);
+          assert.equal(invalid.ok, false);
+          assert.equal(service.getSnapshot(), before);
+          assert.equal(audio.currentTime, 0);
+        }),
+
+        t("ui-review: loadedmetadata 落位失败后有限重试并成功起播", async () => {
+          const rig = makeRig();
+          const { service } = rig;
+          service.play(makeTrack("a"), { owner: "editor", startAtMs: 5000 });
+          const audio = rig.created[0];
+          audio.failNextSeek = true;
+          audio.emit("loadedmetadata");
+          await flush();
+          assert.equal(audio.playCalls, 0, "落位失败时不应提前出声");
+          assert.equal(service.getSnapshot().playing, false);
+          await new Promise((resolve) => setTimeout(resolve, 150));
+          await flush();
+          assert.equal(audio.currentTime, 5, "重试应落到目标位置");
+          assert.equal(audio.playCalls, 1, "重试落位成功后应开始播放");
+          assert.equal(service.getSnapshot().playing, true);
+        }),
+
+        t("ui-review: 多次落位失败耗尽重试后兜底起播，不永久挂起", async () => {
+          const rig = makeRig();
+          const { service } = rig;
+          service.play(makeTrack("a"), { owner: "editor", startAtMs: 5000 });
+          const audio = rig.created[0];
+          audio.failSeek = true;
+          audio.emit("loadedmetadata");
+          await flush();
+          assert.equal(audio.playCalls, 0, "重试期间不应提前出声");
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          await flush();
+          assert.equal(audio.playCalls, 1, "重试耗尽后必须兜底起播");
+          assert.equal(service.getSnapshot().playing, true);
+          assert.equal(service.getSnapshot().positionMs, Math.round(audio.currentTime * 1000), "兜底起播的进度应对齐元素真实位置");
+        }),
+      ],
+    },
+
+    // =====================================================================
+    // 3c. 同音频队列上/下一首回绕重播（F3）
+    // =====================================================================
+    {
+      name: "MediaService 同音频队列步进（F3）",
+      tests: [
+        t("F3: 同音频多难度队列按 next/previous 回绕重播当前，不无响应", async () => {
+          const rig = makeRig();
+          const { service } = rig;
+          const a = makeTrack("a");
+          const a2 = makeTrack("a2", { audioUrl: a.audioUrl });
+          service.setQueue([a, a2], "a");
+          service.playFromQueue(a);
+          await flush();
+          const audio = rig.created[0];
+          const playsBefore = audio.playCalls;
+          audio.currentTime = 30;
+          service.next();
+          await flush();
+          assert.equal(audio.playCalls, playsBefore + 1, "next 应回绕重播当前而非无响应");
+          assert.equal(service.getSnapshot().track, a, "同音频队列回绕到当前项");
+          assert.equal(service.getSnapshot().playing, true);
+          assert.equal(audio.currentTime, 0, "回绕重播从曲首开始");
+          assert.equal(service.getQueue().currentKey, "a");
+          audio.currentTime = 20;
+          service.previous();
+          await flush();
+          assert.equal(audio.playCalls, playsBefore + 2, "previous 同样回绕重播");
+          assert.equal(service.getSnapshot().playing, true);
+          assert.equal(audio.currentTime, 0);
+          assert.equal(service.getQueue().currentKey, "a");
+        }),
+
+        t("F3: 顺序模式单曲/同音频队列 next 重播当前；有其它音频的队列到边界仍无操作", async () => {
+          let rig = makeRig();
+          let service = rig.service;
+          const solo = makeTrack("solo");
+          service.setQueue([solo], "solo");
+          service.setPlayMode("sequential");
+          service.playFromQueue(solo);
+          await flush();
+          let audio = rig.created[0];
+          let playsBefore = audio.playCalls;
+          audio.currentTime = 10;
+          service.next();
+          await flush();
+          assert.equal(audio.playCalls, playsBefore + 1, "单曲队列 next 应重播当前");
+          assert.equal(service.getSnapshot().playing, true);
+          assert.equal(service.getSnapshot().track, solo);
+          assert.equal(audio.currentTime, 0);
+
+          rig = makeRig();
+          service = rig.service;
+          const a = makeTrack("a");
+          const b = makeTrack("b");
+          service.setQueue([a, b], "b");
+          service.setPlayMode("sequential");
+          service.playFromQueue(b);
+          await flush();
+          audio = rig.created[0];
+          playsBefore = audio.playCalls;
+          service.next();
+          await flush();
+          assert.equal(audio.playCalls, playsBefore, "顺序模式到队尾不应重播");
+          assert.equal(service.getSnapshot().track, b);
+          assert.equal(service.getQueue().currentKey, "b");
         }),
       ],
     },

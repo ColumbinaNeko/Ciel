@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKe
 import { createPortal } from "react-dom";
 import type { ManiaNote, TimingPoint } from "../types/index";
 import type { Waveform } from "../hooks/useWaveform";
+import { waveformBucketAt } from "../../media/waveform";
 import { BookmarkIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon } from "../components/ui/Icons";
 import { reduceMotion, renderScale, usePerformanceMode } from "../state/performanceMode";
 import type { AudioSeekSignal, AudioSeekTransition } from "../lib/audioSeek";
@@ -48,6 +49,8 @@ type Props = {
   timingPoints: TimingPoint[];
   previewTime: number;
   duration: number;
+  /** Rate 难度的谱面时间倍率：谱面时间 × timeScale = 原始音频时间（波形桶按音频时间对齐）。 */
+  timeScale?: number;
   getCurrentTime: () => number;
   getVisualCurrentTime: (frameNow?: number) => number;
   isVisualSeekActive: (frameNow?: number) => boolean;
@@ -98,6 +101,7 @@ type StaticSignature = {
   notes: ManiaNote[];
   timingPoints: TimingPoint[];
   duration: number;
+  timeScale: number;
   bookmarks: number[] | undefined;
   previewTime: number;
   simplified: boolean;
@@ -257,11 +261,13 @@ function paintSlimScene(
 /* Full-band painters                                                   */
 /* ------------------------------------------------------------------ */
 
-function paintWaveBands(ctx: CanvasRenderingContext2D, width: number, waveform: Waveform, sensitivity: number, midY: number): void {
+function paintWaveBands(ctx: CanvasRenderingContext2D, width: number, waveform: Waveform, sensitivity: number, midY: number, timelineDurationMs: number): void {
   const { peaks } = waveform;
   ctx.fillStyle = "rgba(226,232,240,0.30)";
   for (let x = 0; x < width; x++) {
-    const index = Math.floor((x / width) * peaks.length);
+    // F10：按时间轴时长与 bucketMs 对齐；谱面尾长于音频时，音频结束之后不再铺波形。
+    const index = waveformBucketAt(x, width, timelineDurationMs, waveform);
+    if (index < 0) continue;
     const amplitude = Math.min(1, (peaks[index] ?? 0) * sensitivity);
     const half = Math.max(1, amplitude * (WAVE_HEIGHT / 2));
     ctx.fillRect(x, midY - half, 1, half * 2);
@@ -484,6 +490,7 @@ export function BottomTimeline(props: Props) {
     timingPoints,
     previewTime,
     duration,
+    timeScale = 1,
     getCurrentTime,
     getVisualCurrentTime,
     isVisualSeekActive,
@@ -626,6 +633,7 @@ export function BottomTimeline(props: Props) {
       || prior.notes !== chartNotes
       || prior.timingPoints !== timing
       || prior.duration !== total
+      || prior.timeScale !== timeScale
       || prior.bookmarks !== marks
       || prior.previewTime !== preview
       || prior.simplified !== plain;
@@ -640,7 +648,8 @@ export function BottomTimeline(props: Props) {
         if (slim) {
           paintSlimScene(layerCtx, width, total, chartNotes, timing, marks, loop, loopOn);
         } else if (wave) {
-          paintWaveBands(layerCtx, width, wave, zoom, middleY);
+          // F10：total 是谱面时间；波形桶按原始音频时间划分，Rate≠1 时必须换算（音频时间 = 谱面时间 × timeScale）。
+          paintWaveBands(layerCtx, width, wave, zoom, middleY, total * timeScale);
         } else {
           layerCtx.fillStyle = "rgba(255,255,255,0.10)";
           layerCtx.fillRect(0, middleY - 1, width, 2);
@@ -662,7 +671,7 @@ export function BottomTimeline(props: Props) {
         }
       }
       staticSigRef.current = {
-        width, dpr, accent, waveform: wave, sensitivity: zoom, notes: chartNotes, timingPoints: timing, duration: total,
+        width, dpr, accent, waveform: wave, sensitivity: zoom, notes: chartNotes, timingPoints: timing, duration: total, timeScale,
         bookmarks: marks, previewTime: preview, simplified: plain,
       };
     }
@@ -1038,8 +1047,9 @@ export function BottomTimeline(props: Props) {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const onWheel = (event: WheelEvent) => {
+      // Alt 或零位移不处理、也不拦：滚轮事件不能被白白吞掉而没有反应。
+      if (event.altKey || event.deltaY === 0) return;
       event.preventDefault();
-      if (event.altKey) return;
       const snap = liveRef.current;
       const direction = event.deltaY < 0 ? 1 : -1;
       const next = Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, snap.sensitivity + direction * ZOOM_STEP)) * 10) / 10;

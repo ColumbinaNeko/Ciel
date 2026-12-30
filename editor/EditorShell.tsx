@@ -20,7 +20,7 @@ import { shortcutOverlayIsOpen } from "./hooks/useDialog";
 import { useNoteToolActions } from "./hooks/useNoteToolActions";
 import { useEditorHotkeys } from "./hooks/useEditorHotkeys";
 import { setEditorDirty } from "./lib/dirtyGuard";
-import { makeRateId, repairRateDiffs } from "./lib/rateId";
+import { makeRateId, repairRateDiffs, unsavedRateDrafts } from "./lib/rateId";
 import { STORAGE_KEYS, STORAGE_PREFIXES, flushStorage, readJSON, readStorage, writeJSON, writeStorage } from "../app/storage";
 import { useRealSkillset } from "./hooks/useRealSkillset";
 import { useCoverTheme } from "./hooks/useCoverTheme";
@@ -47,15 +47,16 @@ import { SkillsetGraph } from "./SkillsetGraph";
 import { EditorStatusBar } from "./EditorStatusBar";
 import { computeStarRating } from "./lib/starRating";
 import { parseOsu, type OsuChart } from "./osu";
-import { createEditStore, createRestoredEditStore, countByColumn, useEditStore, type EditStore } from "./editStore";
+import { createEditStore, createRestoredEditStore, countByColumn, notesSignature, useEditStore, type EditStore } from "./editStore";
 import { createRateOsuText, downloadOsuFile, osuDownloadName, rateDifficultyName, serializeOsuText, verifySerializedOsu } from "./osuEdit";
 import { checkNotes, notesStats } from "./noteCheck";
 import { clearRecovery, createProjectVersion, findVersion, listVersions, markRecovery, readRecovery, type VersionProjectDocument, type VersionProjectSnapshot } from "./versionStore";
-import { snapshotMapPatch, snapshotPatchDiffers } from "./lib/projectSnapshot";
+import { designAssetFingerprint, mergeNormalizedMapPatch, snapshotGuardEqual, snapshotMapPatch, snapshotPatchDiffers, type SnapshotGuard } from "./lib/projectSnapshot";
 import type { NoteToolsPanelProps } from "./tools/note_tools/NoteToolsPanel";
 import type { MapCheckPanelProps } from "./tools/map_check/MapCheckPanel";
 import type { ManiaNote } from "./types";
 import { formatOsuTimestamp } from "./lib/osuTimestamp";
+import { derivePlaybackRate } from "./lib/playbackRate";
 import { bookmarkInDirection, bookmarkKey } from "./lib/bookmarks";
 import type { AudioSeekSignal, AudioSeekTransition } from "./lib/audioSeek";
 import type { PlayfieldBounds } from "./lib/playfieldGeometry";
@@ -79,6 +80,7 @@ import { TimingView } from "./features/TimingView";
 import { useReferenceMode } from "./hooks/useReferenceMode";
 import { toTimingPoints } from "./lib/osuChartTiming";
 import { useDocumentHistory, type DocSnapshot } from "./hooks/useDocumentHistory";
+import { withinUndoCoalesceWindow } from "./lib/documentHistory";
 import { canSwapReference, mergeReferenceSnapshot, type ReferenceSnapshot } from "./lib/referenceSnapshot";
 import { applySetAssetNames, collectEditedTexts as collectEditedDocumentTexts, editorDocTag, suiteWithCreatedDiffs } from "./lib/documentCollect";
 import { useEditorBookmarks } from "./hooks/useEditorBookmarks";
@@ -98,7 +100,7 @@ export type EditorShellProps = {
   /** app 壳挂载的设置页插槽；有值时替换工作区卡片内容（侧栏保留）。 */
   settingsSlot?: ReactNode;
   /** 退出并保存：把编辑后的谱面作为本地曲库项目交回 app 壳。 */
-  onSaveSet?: (saved: SongSet, activeFile: string, writes: import("../app/projectRepository").ChartWrite[], base: LibraryBaseline | null) => boolean | void | Promise<boolean | void>;
+  onSaveSet?: (saved: SongSet, activeFile: string, writes: import("../app/projectRepository").ChartWrite[], base: LibraryBaseline | null, suite: SongSet | null) => boolean | void | Promise<boolean | void>;
   /** 同名 folder 是否只有一个来源；有歧义时旧版裸 folder 的 Rate 草稿/书签旧键不回退读取（保留待确认）。 */
   legacyRateDraftsAllowed?: boolean;
   /** 全局 Relay 的输入源（App 持有）：编辑器挂载期间登记当前文档，退出后 App 切回曲库选中的难度。 */
@@ -189,10 +191,15 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const [localFile, setLocalFile] = useState<string | null>(null);
   const [createdDiffs, setCreatedDiffs] = useState<CreatedDiff[]>([]);
   /* Rate 草稿按集合身份存放；旧版裸 folder 键只读兼容，读出后写入新身份键。 */
-  const rateDiffsKey = songSet ? STORAGE_PREFIXES.rateDiffs + setKey(songSet) : null;
-  const legacyRateDiffsKey = songSet && legacyRateDraftsAllowed ? STORAGE_PREFIXES.rateDiffs + songSet.folder : null;
+  // ?editor 直达/刷新时 songSet 为 null，回退读到的 suite 才是实际编辑的集合（C7）。
+  const rateDiffsKey = suite ? STORAGE_PREFIXES.rateDiffs + setKey(suite) : null;
+  const legacyRateDiffsKey = suite && legacyRateDraftsAllowed ? STORAGE_PREFIXES.rateDiffs + suite.folder : null;
   const suiteFilesKey = (suite?.diffs ?? []).map((item) => item.file + "|" + item.name + "|" + (item.rate ?? 1)).join(",");
   const createdSeqRef = useRef(0);
+  /** D11：草稿读取/写回协调。挂载首轮或切键时，写 effect 要等读出的列表真正进入 state 后再写，
+   *  否则会用初始空数组覆盖已存草稿。 */
+  const rateDraftsLoadedRef = useRef<{ key: string; list: CreatedDiff[] } | null>(null);
+  const rateDraftsPendingKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (!rateDiffsKey) return;
     const stored = readStorage(rateDiffsKey) === null && legacyRateDiffsKey
@@ -201,14 +208,23 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     const list = Array.isArray(stored) ? stored : [];
     const suiteDiffs = suite?.diffs ?? [];
     const taken = new Set(suiteDiffs.map((item) => item.file));
-    // 已随项目保存的 Rate（名称与倍率已在 suite 里）不再当草稿重复加载；旧缓存/旧快照也能自愈。
-    setCreatedDiffs(repairRateDiffs(list, taken).filter((c) => !suiteDiffs.some((d) => d.name === c.name && (d.rate ?? 1) === c.rate)));
+    // 已随项目保存的 Rate 不再当草稿重复加载：先按稳定 draftId 匹配（改名也认），没有 draftId 的旧数据才回退 name+rate，再修复冲突 ID（C8）。
+    const next = repairRateDiffs(unsavedRateDrafts(list, suiteDiffs), taken);
+    rateDraftsLoadedRef.current = { key: rateDiffsKey, list: next };
+    rateDraftsPendingKeyRef.current = rateDiffsKey;
+    setCreatedDiffs(next);
   }, [rateDiffsKey, legacyRateDiffsKey, suiteFilesKey]);
   useEffect(() => {
     if (!rateDiffsKey) return;
+    const loaded = rateDraftsLoadedRef.current;
+    if (!loaded || loaded.key !== rateDiffsKey) return;
+    if (rateDraftsPendingKeyRef.current === rateDiffsKey) {
+      if (createdDiffs !== loaded.list) return; // 读出的列表尚未进入 state（挂载首轮/切键过渡），不能写回
+      rateDraftsPendingKeyRef.current = null;
+    }
     writeJSON(rateDiffsKey, createdDiffs);
   }, [createdDiffs, rateDiffsKey]);
-  useEffect(() => { setLocalFile(null); }, [diff?.file, songSet?.folder]);
+  useEffect(() => { setLocalFile(null); }, [diff?.file, suite?.folder]);
   const activeCreated = useMemo(
     () => (localFile && !(suite?.diffs ?? []).some((item) => item.file === localFile)
       ? createdDiffs.find((item) => item.file === localFile) ?? null
@@ -222,6 +238,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
       : undefined;
     return local ?? diff ?? suite.diffs[0] ?? null;
   }, [suite, diff, localFile, createdDiffs]);
+  /** 保存当前难度时补上草稿身份：新建 Rate 即使被改名，落盘后的难度仍能对回旧草稿（C8）。 */
+  const saveCurrentDiff = currentDiff && activeCreated ? { ...currentDiff, draftId: activeCreated.id } : currentDiff;
 
   /* ------------------------- 谱面读取（Web: /api/chart；桌面: ciel_load_chart） ------------------------- */
   const [load, setLoad] = useState<{ status: "idle" | "loading" | "ready" | "error"; text?: string; error?: string; doc?: string }>({ status: "idle" });
@@ -275,11 +293,39 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const docHistory = useDocumentHistory();
   function captureDocSnapshot(): DocSnap | null { return docHistory.capture(); }
   function recordUndo(snap: DocSnap | null): void { docHistory.record(snap); }
-  function pushUndo(): void { if (storeKey !== null) docHistory.push(); }
+  /** 连续输入合并：同一文档同一字段在窗口内只留一个撤销步；换字段、超时或撤销/重做后重新计步（E4/C6）。 */
+  const undoCoalesceRef = useRef<{ doc: string; key: string; at: number } | null>(null);
+  const UNDO_INPUT_MERGE_MS = 900;
+  function resetUndoCoalesce(): void { undoCoalesceRef.current = null; }
+  function pushUndo(coalesceKey?: string): void {
+    if (storeKey === null) return;
+    const now = Date.now();
+    if (coalesceKey && withinUndoCoalesceWindow(undoCoalesceRef.current, docTag, coalesceKey, now, UNDO_INPUT_MERGE_MS)) {
+      undoCoalesceRef.current = { doc: docTag, key: coalesceKey, at: now };
+      return;
+    }
+    undoCoalesceRef.current = coalesceKey ? { doc: docTag, key: coalesceKey, at: now } : null;
+    docHistory.push();
+  }
   const timingPoints = timingEdits[docTag] ?? baseTimingPoints;
+  /** 时序点输入合并键：点数不变且同一批点/字段被连续改写时共用一步撤销；增删/改结构可另起一步。 */
+  function timingCoalesceKey(next: TimingPoint[]): string | undefined {
+    if (next.length !== timingPoints.length) return undefined;
+    const changed: string[] = [];
+    for (let i = 0; i < next.length; i++) {
+      const a = timingPoints[i]; const b = next[i];
+      if (a === b) continue;
+      const fields: string[] = [];
+      for (const k of ["time", "bpm", "sv", "meter", "volume", "sampleSet", "sampleIndex", "kiai", "omitFirstBarline"] as const) {
+        if ((a as unknown as Record<string, unknown>)[k] !== (b as unknown as Record<string, unknown>)[k]) fields.push(k);
+      }
+      if (fields.length) changed.push(a.id + ":" + fields.join("+"));
+    }
+    return changed.length ? "timing:" + changed.join("|") : undefined;
+  }
   function setTimingPoints(points: TimingPoint[]): void {
     if (storeKey === null) return;
-    pushUndo();
+    pushUndo(timingCoalesceKey(points));
     setTimingEdits((prev) => {
       const next = { ...prev };
       if (JSON.stringify(points) === JSON.stringify(baseTimingPoints)) delete next[docTag]; else next[docTag] = points;
@@ -329,9 +375,9 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
 
   /* ------------------------- 共享 media 时钟适配 ------------------------- */
   const expectedTrack: MediaTrack | null = useMemo(() => (suite && currentDiff ? toTrack(suite, currentDiff) : null), [suite, currentDiff]);
-  const persistedDesign = songSet?.design ?? null;
-  const persistedAudioUrl = persistedDesign?.audioName && songSet?.audio ? songSet.audio : null;
-  const persistedBgUrl = persistedDesign?.bgName && songSet?.cover ? songSet.cover : null;
+  const persistedDesign = suite?.design ?? null;
+  const persistedAudioUrl = persistedDesign?.audioName && suite?.audio ? suite.audio : null;
+  const persistedBgUrl = persistedDesign?.bgName && suite?.cover ? suite.cover : null;
   const persistedVideoUrl = persistedDesign?.video ?? null;
   const persistedAudioFile: DesignFile | null = persistedAudioUrl && persistedDesign?.audioName ? { name: persistedDesign.audioName, url: persistedAudioUrl } : null;
   const persistedBgFile: DesignFile | null = persistedBgUrl && persistedDesign?.bgName ? { name: persistedDesign.bgName, url: persistedBgUrl } : null;
@@ -398,6 +444,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const isVisualSeekActive = useCallback((frameNow = performance.now()) => visualSeekActive(frameNow), [visualSeekActive]);
   const currentMs = clamp(getCurrentTime(), 0, Math.max(totalMs, 1));
   const pendingSeekRef = useRef<number | null>(null);
+  const pendingSeekRetryRef = useRef(0);
   const seekTo = useCallback((ms: number, transition: AudioSeekTransition = "instant") => {
     const max = Math.max(0, spanRef.current);
     const target = clamp(Math.round(Number.isFinite(ms) ? ms : 0), 0, max > 0 ? max : Number.MAX_SAFE_INTEGER);
@@ -408,9 +455,17 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     const s = media.getSnapshot();
     // seekTo 的参数是谱面时间；媒体/音频是原始音频时间：音频时间 = 谱面时间 × timeScale。
     if (s.track !== null && playbackTrackId !== null && s.track.id === playbackTrackId && s.durationMs > 0) {
-      pendingSeekRef.current = null;
-      markSeek(target);
-      media.seek(target * timeScale);
+      const seekResult = media.seek(target * timeScale);
+      if (seekResult.ok) {
+        pendingSeekRef.current = null;
+        pendingSeekRetryRef.current = 0;
+        markSeek(target);
+      } else {
+        // seek 未成功：不把时钟锁到目标，保留待定位请求，等重试或音频再次就绪后再落位（F5）。
+        pendingSeekRef.current = target;
+        pendingSeekRetryRef.current = 0;
+        setLocalTick((n) => n + 1);
+      }
     } else {
       pendingSeekRef.current = target;
       setLocalTick((n) => n + 1);
@@ -437,6 +492,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     const s = media.getSnapshot();
     if (s.playing && s.track?.id !== playbackTrackId) media.pause();
     pendingSeekRef.current = null;
+    pendingSeekRetryRef.current = 0;
     localMsRef.current = 0;
     cancelVisualSeek();
     setLocalTick((n) => n + 1);
@@ -451,16 +507,42 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   useEffect(() => {
     if (!trackMatches || pendingSeekRef.current === null || snap.durationMs <= 0) return;
     const target = clamp(pendingSeekRef.current, 0, snap.durationMs / timeScale);
+    const seekResult = media.seek(target * timeScale);
+    if (!seekResult.ok) {
+      // seek 失败：保留待定位请求并有限重试；不提前 markSeek，画面/时钟保持原位置（F5）。
+      if (pendingSeekRetryRef.current < 2) {
+        pendingSeekRetryRef.current += 1;
+        const timer = window.setTimeout(() => setLocalTick((n) => n + 1), 120);
+        return () => window.clearTimeout(timer);
+      }
+      // 重试耗尽：清理残留的待定位请求并把游标对齐媒体真实位置，避免 pendingSeekRef 永久挂着无恢复触发。
+      pendingSeekRef.current = null;
+      pendingSeekRetryRef.current = 0;
+      const actual = media.getSnapshot();
+      localMsRef.current = clamp(actual.positionMs / timeScale, 0, Math.max(totalMs, 0));
+      cancelVisualSeek();
+      setLocalTick((n) => n + 1);
+      return;
+    }
     pendingSeekRef.current = null;
-    media.seek(target * timeScale);
+    pendingSeekRetryRef.current = 0;
     markSeek(target);
     localMsRef.current = target;
-  }, [trackMatches, snap.durationMs, snap.track, timeScale, markSeek]);
+  }, [trackMatches, snap.durationMs, snap.track, timeScale, markSeek, localTick, totalMs, cancelVisualSeek]);
 
+  /** 保存已落盘、仅草稿清理写失败时的提示：用户关闭提示后再继续退出，避免提示随编辑器卸载而看不见。 */
+  const exitAfterNoticeRef = useRef(false);
+  function finishSavedExit(): void {
+    clearRecovery(versionStoreKey ?? undefined);
+    editStore?.markSaved();
+    setExitPrompt(false);
+    leaveEditor();
+  }
   /** 保存 / 丢弃之后离开编辑器：这次若是桌面关窗触发的，就真正销毁窗口；否则只回到曲库。 */
   function leaveEditor(): void {
     const closeWindow = closeAfterExitRef.current;
     closeAfterExitRef.current = false;
+    exitAfterNoticeRef.current = false;
     setEditorDirty(false);
     exitEditor(media);
     if (!closeWindow) { onExit(); return; }
@@ -535,7 +617,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
       let editedTexts: Record<string, string>;
       try {
         editedTexts = await collectEditedDocumentTexts({
-          suite: songSet ?? { folder: "", diffs: [] },
+          suite: suite ?? { folder: "", diffs: [] },
           createdDiffs,
           currentFile: currentDiff?.file ?? null,
           slots: { stores: storesRef.current, timingEdits, previewEdits, mapPatches },
@@ -561,10 +643,10 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         videoOffsetMs: designVideo?.offsetMs ?? 0,
       } : null;
       const result = await saveEditedSet({
-        text, suite: suiteWithCreatedDiffs(songSet, createdDiffs), currentDiff, diffName, keys, bpm: bpmNumeric ?? null,
+        text, suite: suiteWithCreatedDiffs(suite, createdDiffs), currentDiff: saveCurrentDiff, diffName, keys, bpm: bpmNumeric ?? null,
         meta: { title: mapSettingsMeta.title, artist: mapSettingsMeta.artist, creator: mapSettingsMeta.creator },
         fallbackTitle: title, fallbackArtist: artist, cover: designBgUrl || null,
-        audio: designAudio?.url ?? expectedTrack?.audioUrl ?? null, bpmFallback: songSet?.bpm ?? null,
+        audio: designAudio?.url ?? expectedTrack?.audioUrl ?? null, bpmFallback: suite?.bpm ?? null,
         editedTexts,
         replaceAudio: designAudio !== null,
         replaceCover: designBg !== null || backgroundRemoved,
@@ -574,7 +656,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         setNotice({ title: t("nav.file"), body: t("shell.saveFailedFiles", { files: result.failedFiles.join(", ") }) });
         return;
       }
-      if (!onSaveSet || await onSaveSet(result.set, result.activeFile, result.writes, await openingBase.current?.pending ?? null) === false) {
+      if (!onSaveSet || await onSaveSet(result.set, result.activeFile, result.writes, await openingBase.current?.pending ?? null, suite) === false) {
         setNotice({ title: t("nav.file"), body: t("shell.saveIndexFailed") });
         return;
       }
@@ -583,13 +665,15 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         const savedIds = new Set(createdDiffs.map((c) => c.id));
         const stored = readJSON<CreatedDiff[]>(rateDiffsKey, []);
         const left = (Array.isArray(stored) ? stored : []).filter((c) => !savedIds.has(c.id));
-        writeJSON(rateDiffsKey, left);
+        if (!writeJSON(rateDiffsKey, left)) {
+          // 草稿清理写失败：保留内存草稿并提示；关闭提示后再退出，已保存的项目不受影响（下次载入按 draftId 去重）。
+          exitAfterNoticeRef.current = true;
+          setNotice({ title: t("nav.file"), body: t("shell.rateDraftCleanupFailed") });
+          return;
+        }
         setCreatedDiffs(left);
       }
-      clearRecovery(versionStoreKey ?? undefined);
-      editStore?.markSaved();
-      setExitPrompt(false);
-      leaveEditor();
+      finishSavedExit();
     } catch (error) {
       const reason = error instanceof Error ? error.message : "";
       const message = reason === "external-change" || reason === "exists" ? "shell.saveConflict"
@@ -605,9 +689,12 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     const url = playbackTrack.audioUrl?.trim() ?? "";
     if (s.playing && s.track?.id === playbackTrack.id) { media.pause(); return; }
     if (url === "") return;
-    if (s.track?.id === playbackTrack.id && s.error !== "no-audio") { media.toggle(); return; }
-    pendingSeekRef.current = localMsRef.current > 0 ? Math.round(localMsRef.current) : null;
-    media.play(playbackTrack, { owner: "editor", start: "start" });
+    if (s.track?.id === playbackTrack.id && s.error !== "no-audio" && s.durationMs > 0) { media.toggle(); return; }
+    // 未就绪也把目标位置交给 MediaService：先 seek 再播放，避免先从曲首出声再跳到位置（F4）。
+    const startAtMs = localMsRef.current > 0 ? Math.round(clamp(localMsRef.current, 0, Math.max(totalMs, 0))) * timeScale : undefined;
+    pendingSeekRef.current = null;
+    pendingSeekRetryRef.current = 0;
+    media.play(playbackTrack, { owner: "editor", startAtMs });
   }
 
   /* ------------------------- 视图 / 布局设置 ------------------------- */
@@ -705,34 +792,37 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const [rateOpen, setRateOpen] = useState(false);
   const [ratePreview, setRatePreview] = useState<RatePreview | null>(null);
   const ratePreviewActive = rateOpen && ratePreview !== null;
-  const [ppRateAtOpen, setPpRateAtOpen] = useState<number | null>(null);
-  const ppRateBeforePreviewRef = useRef<number | null>(null);
+  /** 底部时间轴的波形灵敏度（滚轮调节，0.5..3）；由 BottomTimeline 的 onSensitivity 写回（E11）。 */
+  const [timelineSensitivity, setTimelineSensitivity] = useState(1);
+  // 试听倍率的单一派生源（F7）：慢放键按住 > Rate 面板试听 > 底部速度基准；只由一个 effect 写入 media。
+  const [basePlaybackRate, setBasePlaybackRate] = useState<number>(() => {
+    const saved = media.getSnapshot().playbackRate;
+    return Number.isFinite(saved) && saved > 0 ? saved : 1;
+  });
+  const [slowMoHeld, setSlowMoHeld] = useState(false);
+  const derivedPlaybackRate = derivePlaybackRate({
+    baseRate: basePlaybackRate,
+    previewRate: ratePreviewActive && ratePreview ? ratePreview.rate : null,
+    slowMo: slowMoHeld,
+  });
+  useEffect(() => {
+    media.setPlaybackRate(derivedPlaybackRate);
+  }, [derivedPlaybackRate]);
   useEffect(() => {
     if (ratePreviewActive && ratePreview) {
-      if (ppRateBeforePreviewRef.current === null) {
-        const saved = media.getSnapshot().playbackRate;
-        const valid = Number.isFinite(saved) && saved > 0 ? saved : 1;
-        ppRateBeforePreviewRef.current = valid;
-        setPpRateAtOpen(valid);
-      }
-      media.setPlaybackRate(ratePreview.rate);
       media.setPreservesPitch(ratePreview.keepPitch);
       return;
     }
-    if (ppRateBeforePreviewRef.current !== null) {
-      media.setPlaybackRate(ppRateBeforePreviewRef.current);
-      ppRateBeforePreviewRef.current = null;
-      setPpRateAtOpen(null);
-    }
-    // 底部速度控件永远保持音高；变速面板的「不改变音高」只作用于面板试听期间。
-    media.setPreservesPitch(true);
-  }, [ratePreviewActive, ratePreview?.rate, ratePreview?.keepPitch, cielSettings.keepPitchWhenSlowed]);
+    // 非预览（底部速度/慢放/退出）的保持音高跟随设置项；变速面板的「不改变音高」只作用于面板试听期间（D4）。
+    media.setPreservesPitch(cielSettings.keepPitchWhenSlowed);
+  }, [ratePreviewActive, ratePreview?.keepPitch, cielSettings.keepPitchWhenSlowed]);
+  const keepPitchRef = useRef(cielSettings.keepPitchWhenSlowed);
+  keepPitchRef.current = cielSettings.keepPitchWhenSlowed;
+  const basePlaybackRateRef = useRef(basePlaybackRate);
+  basePlaybackRateRef.current = basePlaybackRate;
   useEffect(() => () => {
-    if (ppRateBeforePreviewRef.current !== null) {
-      media.setPlaybackRate(ppRateBeforePreviewRef.current);
-      ppRateBeforePreviewRef.current = null;
-    }
-    media.setPreservesPitch(true);
+    media.setPlaybackRate(basePlaybackRateRef.current);
+    media.setPreservesPitch(keepPitchRef.current);
   }, []);
   const [noteToolsOpen, setNoteToolsOpen] = useState(false);
   const [mapCheckOpen, setMapCheckOpen] = useState(false);
@@ -755,7 +845,6 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   });
   const [jumpOpen, setJumpOpen] = useState(false);
   const [zenMode, setZenMode] = useState(false);
-  const slowPrevRateRef = useRef<number | null>(null);
   /* 右侧 setup rail 的展开状态（持久化键 ciel.editor.setupRailOpen） */
   const [railOpen, setRailOpen] = useSetupRailOpen();
   /* 难度星数（SR）：逐个读谱（capabilities.loadChart）+ 旧 starRating 计算，folder::file 缓存 */
@@ -825,12 +914,14 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   }
   /** 文档级撤销/重做：音符、时序、预览、元数据共用同一条按操作顺序排列的栈（每份谱面独立）。 */
   function handleUndo(): void {
+    resetUndoCoalesce();
     if (storeKey === null) return;
     const prev = docHistory.undo();
     if (!prev) return;
     applyDocSnapshot(prev);
   }
   function handleRedo(): void {
+    resetUndoCoalesce();
     if (storeKey === null) return;
     const next = docHistory.redo();
     if (!next) return;
@@ -893,7 +984,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     const baseBpmValue = bpmNumeric;
     const diff: SongDiff = {
       ...currentDiff,
-      file: id, rate: effectiveRate,
+      file: id, rate: effectiveRate, draftId: id,
       name: newName,
       audio: currentDiff.audio ?? suite.audio ?? null,
       bg: currentDiff.bg ?? suite.cover ?? null,
@@ -946,9 +1037,12 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   }, [versionStoreKey, load]);
   /** 手动/自动快照都按整个项目抓：当前文档 + 其它难度（含未保存修改）+ 本次创建的 Rate 定义。 */
   async function makeSnapshot(): Promise<{ project: VersionProjectSnapshot; label?: string } | null> {
+    if (restoringRef.current) return null;
     if (!suite || !currentDiff || !currentDocReady) return null;
     const currentText = serializeCurrent();
     if (currentText === null) return null;
+    // 收集兄弟难度/资源是异步的：开始时记下状态指纹，读完后若状态变了就放弃这份混合快照（C10）。
+    const startGuard = currentSnapshotGuard();
     let others: Record<string, string>;
     try {
       others = await collectEditedDocumentTexts({
@@ -966,6 +1060,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
       setNotice({ title: t("nav.file"), body: t("shell.saveFailedFiles", { files: error instanceof Error ? error.message : String(error) }) });
       return null;
     }
+    if (!snapshotGuardEqual(startGuard, currentSnapshotGuard())) return null;
     const documents: VersionProjectDocument[] = [
       { doc: docTag, file: currentDiff.file, text: currentText, createdId: activeCreated?.id ?? null },
     ];
@@ -1000,6 +1095,30 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const mapPatchesRef = useRef(mapPatches); mapPatchesRef.current = mapPatches;
   const createdDiffsRef = useRef(createdDiffs); createdDiffsRef.current = createdDiffs;
   const docTagRef = useRef(docTag); docTagRef.current = docTag;
+  const designStateRef = useRef("");
+  designStateRef.current = designAssetFingerprint({
+    audio: designAudio ? { name: designAudio.name, url: designAudio.url } : null,
+    background: designBg ? { name: designBg.name, url: designBg.url } : null,
+    video: designVideo ? { name: designVideo.name, url: designVideo.url, offsetMs: designVideo.offsetMs ?? 0 } : null,
+    backgroundRemoved,
+    videoRemoved,
+  });
+  function storesFingerprint(): string {
+    // 按音符内容签名（影响序列化）而不是 revision：选区/工具切换也会递增 revision，但不改变要写入的快照内容（C10）。
+    return JSON.stringify([...storesRef.current].map(([k, s]) => [k, notesSignature(s.getState().notes)]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+  }
+  /** 快照/恢复共用的并发状态指纹（含设计资源）；异步前后相等才允许继续。 */
+  function currentSnapshotGuard(): SnapshotGuard {
+    return {
+      docTag: docTagRef.current,
+      stores: storesFingerprint(),
+      timing: JSON.stringify(timingEditsRef.current),
+      preview: JSON.stringify(previewEditsRef.current),
+      patches: JSON.stringify(mapPatchesRef.current),
+      created: JSON.stringify(createdDiffsRef.current),
+      design: designStateRef.current,
+    };
+  }
   async function restoreSnapshot(stamp: string): Promise<void> {
     const store = storeRef.current;
     if (!store || versionStoreKey === null) throw new Error(t("shell.noChartLoaded"));
@@ -1023,7 +1142,12 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         if (parsed.previewTimeMs === basePreview) delete next[docTag]; else next[docTag] = parsed.previewTimeMs;
         return next;
       });
-      setMapPatches((prev) => ({ ...prev, [docTag]: snapshotMapPatch(parsed) }));
+      setMapPatches((prev) => {
+        const next = { ...prev };
+        if (chart && snapshotPatchDiffers(chart, parsed)) next[docTag] = snapshotMapPatch(parsed);
+        else delete next[docTag];
+        return next;
+      });
       return;
     }
     const project = entry.project;
@@ -1036,14 +1160,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         : createdDiffs;
       type PlannedDoc = { doc: string; parsed: OsuChart; base: OsuChart; notes: ManiaNote[] };
       const plans: PlannedDoc[] = [];
-      // 异步读底稿期间可能有新编辑 / 切换难度 / 创建 Rate：记录开始时的状态指纹，应用前核对；变了就放弃本次恢复。
-      const startDocTag = docTag;
-      const storesFingerprint = (): string => JSON.stringify([...storesRef.current].map(([k, s]) => [k, s.getState().revision]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
-      const startStores = storesFingerprint();
-      const startTiming = JSON.stringify(timingEditsRef.current);
-      const startPreview = JSON.stringify(previewEditsRef.current);
-      const startPatches = JSON.stringify(mapPatchesRef.current);
-      const startCreated = JSON.stringify(createdDiffsRef.current);
+      // 异步读底稿期间可能有新编辑 / 切换难度 / 创建 Rate / 改设计资源：记录开始时的状态指纹，应用前核对；变了就放弃本次恢复。
+      const startGuard = currentSnapshotGuard();
       // 先读齐底稿并解析，全部成功后才动内存，避免读到一半失败留下半恢复状态。
       for (const doc of project.documents) {
         const parsed = parseOsu(doc.text);
@@ -1059,14 +1177,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         }
         plans.push({ doc: doc.doc, parsed, base: baseParsed, notes: chartToManiaNotes(parsed) });
       }
-      if (
-        docTagRef.current !== startDocTag || storeRef.current !== store
-        || storesFingerprint() !== startStores
-        || JSON.stringify(timingEditsRef.current) !== startTiming
-        || JSON.stringify(previewEditsRef.current) !== startPreview
-        || JSON.stringify(mapPatchesRef.current) !== startPatches
-        || JSON.stringify(createdDiffsRef.current) !== startCreated
-      ) throw new Error(t("versions.restoreStale"));
+      if (storeRef.current !== store || !snapshotGuardEqual(startGuard, currentSnapshotGuard())) throw new Error(t("versions.restoreStale"));
       const nextTiming: Record<string, TimingPoint[]> = { ...timingEditsRef.current };
       const nextPreview: Record<string, number> = { ...previewEditsRef.current };
       const nextPatches: Record<string, { meta: Partial<MapSettingsMeta>; diff: Partial<MapSettingsDiff> }> = { ...mapPatchesRef.current };
@@ -1083,6 +1194,15 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         if (snapshotPatchDiffers(plan.base, plan.parsed)) nextPatches[plan.doc] = snapshotMapPatch(plan.parsed);
         else delete nextPatches[plan.doc];
       }
+      // 恢复旧快照可能删掉之后新建的 Rate：不在 suite.diffs ∪ incomingCreated 的 EditStore 与非音符槽位一起清掉，
+      // 否则 documentDirty 会被残留 store 永远顶成 true（收集器也不会保存它）（C3）。
+      const aliveDocs = new Set<string>();
+      for (const d of suite.diffs) aliveDocs.add(editorDocTag(suite.folder, d.file, null));
+      for (const c of incomingCreated) aliveDocs.add(editorDocTag(suite.folder, c.file, c.id));
+      for (const doc of Object.keys(nextTiming)) if (!aliveDocs.has(doc)) delete nextTiming[doc];
+      for (const doc of Object.keys(nextPreview)) if (!aliveDocs.has(doc)) delete nextPreview[doc];
+      for (const doc of Object.keys(nextPatches)) if (!aliveDocs.has(doc)) delete nextPatches[doc];
+      for (const key of [...storesRef.current.keys()]) if (!aliveDocs.has(key)) storesRef.current.delete(key);
       setTimingEdits(nextTiming);
       setPreviewEdits(nextPreview);
       setMapPatches(nextPatches);
@@ -1097,6 +1217,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         setVideoRemoved(assets.videoRemoved === true);
       }
       docHistory.clearOtherDocs(docTag);
+      if (!aliveDocs.has(docTag)) docHistory.keepOnly(new Set<string>());
       const activeFile = project.activeFile;
       if (activeFile && activeFile !== currentDiff?.file) {
         const targetOrig = suite.diffs.find((d) => d.file === activeFile);
@@ -1152,7 +1273,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   }, []);
 
   /* ------------------------- 全局快捷键（实现见 hooks/useEditorHotkeys） ------------------------- */
-  useEditorHotkeys({ durationMs: totalMs, suspended: !!settingsSlot, settings: cielSettings, updateSettings: updateCielSettings, handleDownload, handleUndo, handleRedo, togglePlayback, setActiveTab, railOpen, setRailOpen, setZenMode, setView, patchSettings, getCurrentTime, seekTo, bookmarks, addBookmark, slowPrevRateRef, setJumpOpen });
+  useEditorHotkeys({ durationMs: totalMs, suspended: !!settingsSlot, settings: cielSettings, updateSettings: updateCielSettings, handleDownload, handleUndo, handleRedo, togglePlayback, setActiveTab, railOpen, setRailOpen, setZenMode, setView, patchSettings, getCurrentTime, seekTo, bookmarks, addBookmark, setSlowMoHeld, setJumpOpen });
 
   /* ------------------------- 派生展示值 ------------------------- */
   const diffName = currentDiff?.name?.trim() || (chart?.version.trim() ?? "") || t("status.unnamed");
@@ -1238,8 +1359,9 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   }
   function setPreviewPoint(ms: number): void {
     if (storeKey === null) return;
-    pushUndo();
     const nextValue = ms >= 0 ? Math.round(ms) : -1;
+    if (nextValue === editedPreview) return;
+    pushUndo();
     setPreviewEdits((prev) => {
       const next = { ...prev };
       if (nextValue === basePreview) delete next[docTag]; else next[docTag] = nextValue;
@@ -1285,7 +1407,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const bpmNumeric: number | null = chart?.bpmMin ?? (typeof currentDiff?.bpm === "number" && currentDiff.bpm > 0 ? currentDiff.bpm : null) ?? (typeof suite?.bpm === "number" && suite.bpm > 0 ? suite.bpm : null);
   const graphDuration = Math.max(totalMs, notesEndMs, 1000);
   const skillDocument = JSON.stringify([versionStoreKey, storeKey, keys]);
-  const analysis = useRealSkillset(notes, keys, cielSettings.showSkillsetGraph && !skillsetCollapsed, skillDocument);
+  const analysis = useRealSkillset(notes, keys, cielSettings.showSkillsetGraph && cielSettings.showBottomTimeline && !skillsetCollapsed, skillDocument);
   // 与源项目一致：只显示真实 MinaCalc 结果，计算中/不支持的键数不拿近似值顶替。
   const graphSupported = notes.length > 0 && msdSupportsKeyCount(keys);
   const lnPercent = stats ? stats.lnPercent.toFixed(0) + "%" : null;
@@ -1389,10 +1511,19 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
 
   /* 右侧「谱面设置」字段：优先读当前难度 .osu 的 [Metadata] / [Difficulty]，回退到 Ciel 曲库元数据。 */
   const activeMapPatch = mapPatches[docTag] ?? null;
+  /** 写入当前难度的谱面设置补丁：合并后若等于基线就删槽，避免切走后被当未保存或被重写到兄弟难度（C4/D6）。 */
+  function setNormalizedMapPatch(patch: { meta?: Partial<MapSettingsMeta>; diff?: Partial<MapSettingsDiff> }): void {
+    setMapPatches((prev) => {
+      const next = { ...prev };
+      const merged = mergeNormalizedMapPatch<MapSettingsMeta, MapSettingsDiff>(prev[docTag], patch, baseMetaValues, baseDiffValues);
+      if (merged) next[docTag] = merged; else delete next[docTag];
+      return next;
+    });
+  }
   function applyMetaPatch(patch: Partial<MapSettingsMeta>): void {
     if (storeKey === null) return;
-    pushUndo();
-    setMapPatches((prev) => { const base = prev[docTag] ?? { meta: {}, diff: {} }; return { ...prev, [docTag]: { ...base, meta: { ...base.meta, ...patch } } }; });
+    pushUndo("meta:" + Object.keys(patch).sort().join(","));
+    setNormalizedMapPatch({ meta: patch });
   }
   /** 改键数：全部音符按列中心等比例映射到新键数；CircleSize/x 由同一个 keys 写回，可整体撤销。 */
   function remapKeyCount(nextKeys: number): void {
@@ -1403,13 +1534,13 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     if (!store) return;
     const before = captureDocSnapshot();
     store.overwriteNotes(remapNoteColumns(store.getState().notes, keys, n));
-    setMapPatches((prev) => { const base = prev[docTag] ?? { meta: {}, diff: {} }; return { ...prev, [docTag]: { ...base, diff: { ...base.diff, keyCount: n } } }; });
+    setNormalizedMapPatch({ diff: { keyCount: n } });
     recordUndo(before);
   }
   function applyDiffPatch(patch: Partial<MapSettingsDiff>): void {
     if (storeKey === null) return;
-    pushUndo();
-    setMapPatches((prev) => { const base = prev[docTag] ?? { meta: {}, diff: {} }; return { ...prev, [docTag]: { ...base, diff: { ...base.diff, ...patch } } }; });
+    pushUndo("diff:" + Object.keys(patch).sort().join(","));
+    setNormalizedMapPatch({ diff: patch });
   }
   const mapSettingsMeta: MapSettingsMeta = {
     title: activeMapPatch?.meta.title ?? title,
@@ -1465,6 +1596,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
       const missingMedia = await exportChartText(kind, text, title, diffName, {
         audioUrl: designAudio?.url ?? expectedTrack?.audioUrl ?? null,
         bgUrl: designBgUrl || null,
+        bgName: designBg?.name ?? suite?.design?.bgName ?? null,
         videoUrl: previewVideo.clip?.url ?? null,
         videoName: previewVideo.clip?.name ?? null,
         sampleUrls,
@@ -1505,12 +1637,12 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                   embedded
                   notes={notes}
                   keyCount={keys}
-                  playbackRate={ppRateAtOpen ?? (typeof snap.playbackRate === "number" ? snap.playbackRate : 1)}
+                  playbackRate={ratePreviewActive ? basePlaybackRate : (typeof snap.playbackRate === "number" ? snap.playbackRate : 1)}
                   disabled={ratePreviewActive}
                   onPlaybackRateChange={(rate) => {
                     if (ratePreviewActive) return;
-                    media.setPreservesPitch(true);
-                    media.setPlaybackRate(rate);
+                    media.setPreservesPitch(cielSettings.keepPitchWhenSlowed);
+                    setBasePlaybackRate(rate);
                   }}
                 />
               )}
@@ -1767,6 +1899,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 onExportBackground={() => { void exportDesignBackground(); }}
                 storyboardState={storyboard}
                 storyboardTime={() => getCurrentTime() * timeScale}
+                playing={playingNow}
                 videoEnabled={previewVideo.enabled}
                 onVideoEnabled={previewVideo.setEnabled}
                 video={previewVideo.clip}
@@ -1835,6 +1968,7 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 timingPoints={timingPoints}
                 previewTime={previewTime}
                 duration={graphDuration}
+                timeScale={timeScale}
                 getCurrentTime={getCurrentTime}
                 getVisualCurrentTime={getVisualCurrentTime}
                 isVisualSeekActive={isVisualSeekActive}
@@ -1842,8 +1976,8 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 seekSignal={seekSignal}
                 smoothScrolling={settings.smoothScrolling}
                 onSeek={seekTo}
-                sensitivity={1}
-                onSensitivity={noop}
+                sensitivity={timelineSensitivity}
+                onSensitivity={setTimelineSensitivity}
                 revealWaveform={cielSettings.showTimelineWaveform}
                 showWaveform={cielSettings.showTimelineWaveform}
                 simplified={cielSettings.simplifyBottomTimeline}
@@ -1895,7 +2029,13 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         discard={{ label: t("shell.exitDiscard"), run: () => { setExitPrompt(false); clearRecovery(versionStoreKey ?? undefined); leaveEditor(); } }} />
       )}
       {notice && (
-        <Modal open title={notice.title} onClose={() => setNotice(null)}>
+        <Modal open title={notice.title} onClose={() => {
+          setNotice(null);
+          if (exitAfterNoticeRef.current) {
+            exitAfterNoticeRef.current = false;
+            finishSavedExit();
+          }
+        }}>
           <p className="text-sm leading-relaxed text-slate-300">{notice.body}</p>
         </Modal>
       )}

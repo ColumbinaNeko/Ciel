@@ -30,6 +30,8 @@ export function useSetRatings(suite: SongSet | null): Record<string, number> {
   const signature = JSON.stringify(suite?.diffs.map(d => [d.file, d.keys]));
   useEffect(() => {
     setRatings({});
+    // G7：cachedRatings 表示当前缓存里保留的星数（不是本次会话累计计算过的次数）。
+    stats.cachedRatings = 0;
     if (!suite || !folder || !scope) return;
     const source = sourceOf(suite);
     const result: Record<string, number> = {};
@@ -45,7 +47,7 @@ export function useSetRatings(suite: SongSet | null): Record<string, number> {
           if (!alive) return;
           const chart = parseOsu(text);
           result[scope + "::" + d.file] = computeStarRating(chartToManiaNotes(chart), chart.keys);
-          stats.cachedRatings++;
+          stats.cachedRatings = Object.keys(result).length;
         } catch { /* Leave unreadable charts unrated. */ }
         finally { stats.ratingJobs--; }
       }

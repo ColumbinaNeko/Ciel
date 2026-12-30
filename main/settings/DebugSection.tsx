@@ -67,8 +67,8 @@ export default function DebugSection() {
           </div>
           <div className="cs-debug-log" tabIndex={0} aria-label={en ? "Event log" : "事件日志"}>
             {events.length === 0 && (en ? "No events" : "暂无事件")}
-            {events.slice().reverse().map(({ at, event, detail }, index) => (
-              <div key={at + (events.length - index)}>
+            {events.slice().reverse().map(({ id, at, event, detail }) => (
+              <div key={id}>
                 <time dateTime={at}>{at.slice(11, 23)}Z</time>
                 <strong data-kind={event}>{event}</strong>
                 <span>{detail}</span>

@@ -30,7 +30,8 @@ export type EditorHotkeysDeps = {
   seekTo: (ms: number, transition?: "instant" | "smooth") => void;
   bookmarks: number[];
   addBookmark: (time: number) => void;
-  slowPrevRateRef: { current: number | null };
+  /** 慢放键按住状态：只改派生源的输入，由 EditorShell 统一写入最终倍率（F7）。 */
+  setSlowMoHeld: (held: boolean) => void;
   setJumpOpen: (open: boolean) => void;
 };
 
@@ -46,14 +47,11 @@ function isNumericOrReadOnlyField(target: HTMLElement | null): boolean {
 export function useEditorHotkeys(deps: EditorHotkeysDeps) {
   const depsRef = useRef(deps);
   depsRef.current = deps;
-  const { suspended, slowPrevRateRef, settings: cielSettings } = deps;
-  // 慢放按住期间失焦/切页签/改键/进入设置 都归还倍率，避免卡在 0.25x。
+  const { suspended, setSlowMoHeld, settings: cielSettings } = deps;
+  // 慢放按住期间失焦/切页签/改键/进入设置 都松开慢放开关，避免卡在 0.25x（倍率由派生源统一计算）。
   useEffect(() => {
     const release = () => {
-      const previous = slowPrevRateRef.current;
-      if (previous === null) return;
-      slowPrevRateRef.current = null;
-      media.setPlaybackRate(previous);
+      depsRef.current.setSlowMoHeld(false);
     };
     const hidden = () => { if (document.hidden) release(); };
     const up = (event: KeyboardEvent) => {
@@ -68,7 +66,7 @@ export function useEditorHotkeys(deps: EditorHotkeysDeps) {
       document.removeEventListener("visibilitychange", hidden);
       release();
     };
-  }, [suspended, slowPrevRateRef, cielSettings.editorKeybinds.slowMo]);
+  }, [suspended, setSlowMoHeld, cielSettings.editorKeybinds.slowMo]);
 
   useEffect(() => {
     const seekByArrow = (event: KeyboardEvent) => {
@@ -186,9 +184,7 @@ export function useEditorHotkeys(deps: EditorHotkeysDeps) {
       if (is("slowMo")) {
         if (event.repeat) return;
         event.preventDefault();
-        const live = media.getSnapshot();
-        if (d.slowPrevRateRef.current === null) d.slowPrevRateRef.current = typeof live.playbackRate === "number" ? live.playbackRate : 1;
-        media.setPlaybackRate(0.25);
+        d.setSlowMoHeld(true);
       }
     };
     window.addEventListener("keydown", onKeyDown);

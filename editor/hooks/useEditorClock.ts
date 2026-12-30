@@ -1,7 +1,7 @@
 /** 编辑器视觉时钟：实时时钟按帧时间 × 倍率外推，并在每次媒体快照到达时对齐；
  *  另叠一层 seek 缓动（画面时间 = 基准 + 衰减偏移），供画布与时间轴平滑滑过去。
  *  播放中的 seek 在解码落地前按目标外推，落地后把领先量缓慢吸收掉（见 seekVisualClock）。 */
-import { useCallback, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import { media, type MediaSnapshot } from "../../media";
 import { createEditorClock, readEditorClock, syncEditorClock } from "../lib/editorClock";
 import { createSeekVisualClock } from "../lib/seekVisualClock";
@@ -11,10 +11,14 @@ export function useEditorClock(snap: MediaSnapshot, trackMatches: boolean, durat
   const playingNow = snap.playing && trackMatches && durationMs > 0;
   const liveRate = typeof snap.playbackRate === "number" && snap.playbackRate > 0 ? snap.playbackRate : 1;
   const clockRef = useRef(createEditorClock(snap.positionMs, performance.now()));
-  syncEditorClock(clockRef.current, snap.positionMs, playingNow, liveRate, performance.now());
   const visualRef = useRef(createSeekVisualClock());
-  // 播放中 seek 还没落地就被暂停/切走：seekTarget 会被 syncEditorClock 清掉，视觉时钟同步“落地”停止外推。
-  if (!playingNow) visualRef.current.land(performance.now());
+  // 时钟同步放在提交之后（layout effect）：被取消/丢弃的渲染不再提前改 ref，同帧多次渲染也只有最后提交的一次生效（F8）。
+  useLayoutEffect(() => {
+    const now = performance.now();
+    syncEditorClock(clockRef.current, snap.positionMs, playingNow, liveRate, now);
+    // 播放中 seek 还没落地就被暂停/切走：seekTarget 会被 syncEditorClock 清掉，视觉时钟同步“落地”停止外推。
+    if (!playingNow) visualRef.current.land(now);
+  });
   const markSeek = useCallback((target: number) => {
     const clock = clockRef.current;
     const now = performance.now();
