@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 
@@ -57,10 +57,15 @@ writeFileSync(resolve(cwd, 'ciel.nsi'), script)
 const cache = resolve(process.env.LOCALAPPDATA, 'tauri')
 const tools = readdirSync(cache).filter(name => /^NSIS-\d+(\.\d+)*$/.test(name))
   .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
-if (!tools.length) throw Error('Cannot locate Tauri NSIS tools')
-const nsis = resolve(cache, tools.at(-1))
-execFileSync(resolve(nsis, 'makensis.exe'), ['/V2', '/INPUTCHARSET', 'UTF8', 'ciel.nsi'], {
-  cwd, stdio: 'inherit', env: { ...process.env, NSISDIR: nsis }
+// Hosted Windows runners can provide NSIS directly, leaving only plugins in the cache.
+const nsis = tools.reverse().map(name => resolve(cache, name))
+  .find(dir => existsSync(resolve(dir, 'makensis.exe')))
+const systemCompiler = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles]
+  .filter(Boolean).map(dir => resolve(dir, 'NSIS', 'makensis.exe')).find(file => existsSync(file))
+const compiler = nsis ? resolve(nsis, 'makensis.exe') : systemCompiler ?? 'makensis.exe'
+console.log('NSIS compiler:', compiler)
+execFileSync(compiler, ['/V2', '/INPUTCHARSET', 'UTF8', 'ciel.nsi'], {
+  cwd, stdio: 'inherit', env: nsis ? { ...process.env, NSISDIR: nsis } : process.env
 })
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version
 renameSync(resolve(cwd, 'nsis-output.exe'), resolve(target, 'release/bundle/nsis', `Ciel_${version}_x64-setup.exe`))
