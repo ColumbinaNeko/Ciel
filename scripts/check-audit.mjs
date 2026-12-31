@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const esbuild = require("esbuild");
 const dir = mkdtempSync(join(tmpdir(), "ciel-audit-check-"));
 const root = new URL("../", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
-esbuild.buildSync({ entryPoints: [root + "editor/lib/designReaders.ts", root + "editor/lib/editorClock.ts", root + "editor/lib/seekVisualClock.ts", root + "editor/useSetRatings.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "main/mapping/zipGuards.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts", root + "editor/lib/playbackRate.ts", root + "editor/lib/timing.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
+esbuild.buildSync({ entryPoints: [root + "editor/render/chartImage.ts", root + "editor/render/timeline.ts", root + "editor/noteCheck.ts", root + "editor/lib/designReaders.ts", root + "editor/lib/editorClock.ts", root + "editor/lib/seekVisualClock.ts", root + "editor/useSetRatings.ts", root + "media/waveform.ts", root + "editor/lib/avcOrder.ts", root + "editor/storyboard/script.ts", root + "editor/lib/chartVideo.ts", root + "editor/lib/bookmarks.ts", root + "editor/lib/timelineKeys.ts", root + "editor/difficultyRail.ts", root + "editor/osuEdit.ts", root + "editor/osu.ts", root + "shared/backup.ts", root + "shared/chartFile.ts", root + "main/library/import.ts", root + "editor/lib/saveEditedSet.ts", root + "shared/convert.ts", root + "editor/lib/rateId.ts", root + "editor/versionStore.ts", root + "app/capabilities.ts", root + "app/setIdentity.ts", root + "app/libraryRoot.ts", root + "app/recentActivity.ts", root + "app/storage.ts", root + "app/projectRepository.ts", root + "editor/lib/documentHistory.ts", root + "editor/lib/documentCollect.ts", root + "editor/editStore.ts", root + "editor/lib/keyMapping.ts", root + "editor/lib/chartExport.ts", root + "main/mapping/zipGuards.ts", root + "shared/settingsSchema.ts", root + "app/libraryKeybinds.ts", root + "app/libraryCommands.ts", root + "app/storageLayout.ts", root + "editor/lib/sv.ts", root + "editor/lib/snapState.ts", root + "editor/lib/snapPresets.ts", root + "editor/lib/referenceSnapshot.ts", root + "editor/lib/referenceDifficulty.ts", root + "editor/lib/projectSnapshot.ts", root + "editor/lib/editorKeybinds.ts", root + "shared/keyboardScope.ts", root + "editor/lib/playbackRate.ts", root + "editor/lib/timing.ts"], bundle: true, format: "esm", platform: "node", outdir: dir, entryNames: "[name]", logLevel: "silent" });
 const railLabels = await import(pathToFileURL(join(dir, "difficultyRail.js")).href);
 const oe = await import(pathToFileURL(join(dir, "osuEdit.js")).href);
 const os = await import(pathToFileURL(join(dir, "osu.js")).href);
@@ -229,6 +229,10 @@ saved = []; let r5 = await sv.saveEditedSet(mkInput({ editedTexts: { "a.osu": "E
 ok(r5.ok && saved.some((w) => w.file === "a.osu" && w.text === "EDITED-A"), "save plan writes edited text for other dirty difficulties instead of loading original");
 const osuText = (version, audio) => ["osu file format v14", "", "[General]", "AudioFilename: " + audio, "Mode: 3", "", "[Metadata]", "Title:Imp Song", "Artist:Imp Artist", "Creator:M", "Version:" + version, "", "[Difficulty]", "CircleSize:4", "", "[TimingPoints]", "0,500,4,1,0,100,1,0", "", "[HitObjects]", "64,192,1000,1,0,0:0:0:0:"].join("\n");
 const impFiles = [{ name: "map.osu", text: osuText("Hard", "a.mp3") }, { name: "map.osu", text: osuText("Insane", "a.mp3") }];
+const metricText = osuText("Timing", "a.mp3").replace("[HitObjects]",
+  "10,20,4,1,0,100,0,0\n20,250,4,1,0,100,1,0\n[HitObjects]") + "\n192,192,3000,128,0,9000:0:0:0:0:";
+const metricDiff = im.buildImportedSongSets([{ name: "metrics.osu", text: metricText }], []).sets[0]?.diffs[0];
+ok(metricDiff?.peakBpm === 240 && metricDiff.spanMs === 8000, "library sort ignores inherited timing and counts the last hold tail");
 const built = im.buildImportedSongSets(impFiles, []);
 ok(built.sets.length === 1 && built.sets[0].diffs.length === 2 && built.writes.length === 2, "import summary emits one content write per accepted diff");
 ok(built.writes[0].folder === built.sets[0].folder && built.writes[0].file === "map.osu" && built.writes[1].file === "map (2).osu" && built.writes.every((w, i) => w.text === impFiles[i].text), "import writes use final folder/filenames and carry raw text");
@@ -609,6 +613,57 @@ const repeated = sample(anim,850);
 ok(repeated.path === "ring2.png" && repeated.alpha === .5 && repeated.sx === -2 && repeated.sy === 3 && repeated.color[1] === 100, "animation hold, loop, flip and tint");
 ok(!parseStoryboard('[Events]\nSprite,Background,Centre,"../escape.png",0,0\n F,0,0,1,1').objects.length, "reject traversal in sprite paths");
 ok(!parseStoryboard("[Events]\n//Storyboard Layer 0 (Background)").objects.length, "empty template has no storyboard");
+{
+  const { notesStats } = await import(pathToFileURL(join(dir, "noteCheck.js")).href);
+  const { planImage, refoldImage } = await import(pathToFileURL(join(dir, "chartImage.js")).href);
+  const chart = { keyCount: 4, timingPoints: [], notes: [{ column: 0, startTime: 0, endTime: 8000 }] };
+  const boundary = planImage(chart, 4);
+  ok(boundary.count === 1 && boundary.objects[0].tail === 4, "image: release on fold has no blank column");
+  const paged = planImage({ ...chart, notes: [...chart.notes, { column: 2, startTime: 8000, endTime: 560000 }] }, 4);
+  ok(paged.objects[1].head === 4 && paged.objects[1].tail === 280 && paged.sheets === 2, "image: hold spans columns and pages");
+  const refold = refoldImage(paged, 2);
+  ok(refold.byPage === paged.byPage && refold.sheets === paged.sheets && refold.rows === 4 &&
+    refold.byPage[1].length === 1 && refold.byPage[1][0] === paged.objects[1], "refolding reuses page index and continued holds");
+  const edge = planImage({ ...chart, notes: [{ column: 0, startTime: 0, endTime: 432000 },
+    { column: 1, startTime: 432000 }] }, 8);
+  ok(edge.byPage[0].length === 1 && edge.byPage[1].length === 1 && edge.byPage[1][0].lane === 1,
+    "exact page boundary separates hold release and tap");
+  const change = planImage({ ...chart, timingPoints: [{ time: 0, uninherited: true, bpm: 120, meter: 4 },
+    { time: 1500, uninherited: true, bpm: 60, meter: 3 }] }, 4);
+  ok(change.bars[0].end === 1500 && change.bars[1].end === 4500, "image: partial bar and new tempo/meter");
+  const { audioWindow, buildVideoTimeline, frameAt, videoBodyMs, fadeAudioBlock } = await import(pathToFileURL(join(dir, "timeline.js")).href);
+  const stats = notesStats([{ id: "tap", column: 1, startTime: 9000 }, { id: "ln", column: 0, startTime: 1200, endTime: 11000 }]);
+  const tl = buildVideoTimeline({ fps: 60, introMs: 2500, bodyMs: stats.spanMs, outroMs: 2000 });
+  ok(tl.totalMs === 14300 && tl.frameCount === 858, "video keeps internal rests and the longest LN tail");
+  ok(frameAt(tl, 149).kind === "intro" && frameAt(tl, 150).localMs === 0 && frameAt(tl, 738).kind === "outro", "video boundaries respect card durations");
+  const w = audioWindow(tl, stats.firstMs, 48000, 48000 * 60);
+  ok(w.first + w.offset === 57600 && w.end + w.offset === 528000 && w.samples === 686400, "audio trims to chart range without stretching");
+  const bare = buildVideoTimeline({ fps: 30, introMs: 0, bodyMs: stats.spanMs, outroMs: 0 });
+  const short = audioWindow(bare, -250, 48000, 96000);
+  ok(bare.frameCount === 294 && short.first === 12000 && short.end === 108000, "disabled cards, negative chart time and short audio");
+  const sparse = notesStats([{ id: "first", column: 0, startTime: 5000 }, { id: "last", column: 1, startTime: 95000 }]);
+  const stereo = new Float32Array(2000).fill(1);
+  fadeAudioBlock(stereo, 1000, 0, 0, 1000, 1000);
+  ok(stereo[0] === 0 && stereo[60] === .5 && stereo[500] === 1 && stereo[749] > .5 && stereo[750] < .5 && stereo[999] === 0 &&
+    stereo.subarray(1000).every((v, i) => stereo[i] === v), "stereo fade preserves the middle and reaches silence");
+  const longFade = new Float32Array(4000).fill(1);
+  fadeAudioBlock(longFade, 4000, 0, 0, 4000, 1000);
+  ok(longFade[2499] === 1 && longFade[3249] === .5 && longFade[3999] === 0, "music fades for 1.5s without extending video");
+  const split = new Float32Array(1000).fill(1);
+  for (let i = 0; i < 1000; i += 100) fadeAudioBlock(split.subarray(i, i+100), 100, i, 0, 1000, 1000);
+  ok(split.every((v,i) => v === stereo[i]), "fade is continuous across PCM blocks");
+  const tiny = new Float32Array(10).fill(1);
+  fadeAudioBlock(tiny, 10, 0, 2, 7, 48000);
+  ok(tiny[2] === 0 && tiny[4] === 1 && tiny[6] === 0, "short audio fades at actual PCM boundaries");
+  const release = buildVideoTimeline({ fps: 30, introMs: 0, bodyMs: videoBodyMs(stats.spanMs), outroMs: 2000 });
+  ok(frameAt(release, 308).kind === "body" && frameAt(release, 309).kind === "outro" &&
+    audioWindow(release, stats.firstMs, 48000, 48000 * 60).end === 494400, "LN release has 500ms of picture and sound before outro");
+  const rest = buildVideoTimeline({ fps: 60, introMs: 0, bodyMs: videoBodyMs(sparse.spanMs), outroMs: 0 });
+  const middle = audioWindow(rest, sparse.firstMs, 48000, 120 * 48000);
+  ok(rest.frameCount === 5430 && frameAt(rest, 2700).localMs === 45000 && middle.offset + 45 * 48000 === 50 * 48000,
+    "video preserves an uninterrupted 90s mid-chart gap and its original audio");
+}
+
 const { chartVideo } = await import(pathToFileURL(join(dir, "chartVideo.js")).href);
 const numericVideo = '[Events]\n1,-750,"clips/a,b.mp4",0,0\n[HitObjects]\n1,2,3,4,5';
 ok(chartVideo(numericVideo)?.name === "clips/a,b.mp4" && chartVideo(numericVideo)?.offsetMs === -750, "numeric video with quoted comma and negative offset");
@@ -1359,10 +1414,14 @@ try {
     }
     async close() { concurrent--; }
   };
+  const beforeBurst = calls;
   const first = waveformMod.decodeWaveform("slow");
   await new Promise(resolve => setTimeout(resolve, 1));
   const jobs = await Promise.all([first, ...Array.from({length:11}, (_,i) => waveformMod.decodeWaveform("switch"+i))]);
   ok(peak === 1 && !concurrent && jobs.filter(Boolean).length === 1 && jobs.at(-1), "rapid switches serialize decoding and discard obsolete results");
+  ok(calls - beforeBurst === 2, "waveform skips obsolete fetches in a burst while the decoder is busy");
+  await waveformMod.decodeWaveform(null);
+  ok(waveformMod.waveformStats.waveformBytes === 0, "empty source detaches the previous waveform");
   waveformMod.releaseWaveform();
   // F6/G12: 波形缓存按消费者归属/引用计数；多消费者并发不互相中断，全部释放后字节数归零
   const wstats = waveformMod.waveformStats;

@@ -1,6 +1,11 @@
 import { HITSOUND_WHISTLE, HITSOUND_FINISH, HITSOUND_CLAP, type ManiaNote } from "../types/index";
 import { FONT_STACK as CANVAS_FONT_STACK } from "../lib/fontStack";
 
+/** 编辑器画布与 worker 里的 OffscreenCanvas 2D 上下文都满足的公共接口。 */
+export type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+/** 浏览器与 worker 都能作为 2D 图片来源的对象。 */
+export type DrawableImage = HTMLImageElement | ImageBitmap | OffscreenCanvas;
+
 /*
  * 音符区的绘制原语：皮肤素材（音符、长条、判定键、舞台边框）、击打音字母
  * 以及选框用的矩形计算。这里不保存任何编辑器状态，全部由调用方传入。
@@ -47,7 +52,7 @@ export function hitsoundLabel(hitSound: number | undefined): string {
 
 /** 在音符中心画击打音字母：白字、深色描边，保证任何底色上都可读。 */
 export function drawHitsoundLetters(
-  ctx: CanvasRenderingContext2D,
+  ctx: Ctx2D,
   hitSound: number | undefined,
   cx: number,
   cy: number,
@@ -164,7 +169,7 @@ export function rectIntersects(a: CanvasRect, b: CanvasRect): boolean {
 
 /** 在路径里追加一个圆角矩形；半径自动限制在宽高一半以内。 */
 export function roundRect(
-  ctx: CanvasRenderingContext2D,
+  ctx: Ctx2D,
   x: number,
   y: number,
   w: number,
@@ -197,8 +202,8 @@ export function roundRect(
  * bodyStretch（NoteBodyStyle: 0）表示不用这套规则，直接撑满整条。
  */
 export function drawHoldBody(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  ctx: Ctx2D,
+  img: DrawableImage,
   stretch: boolean,
   x: number,
   top: number,
@@ -238,8 +243,8 @@ export function drawHoldBody(
 
 /** 把一张精灵图按轨道宽等比缩放后绘制；flip 时上下镜像。 */
 export function drawSprite(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  ctx: Ctx2D,
+  img: DrawableImage,
   x: number,
   bottomY: number,
   laneWidth: number,
@@ -264,7 +269,7 @@ export function drawSprite(
  * 再深的皮肤或看不见的尾巴上也能认出来。只在编辑器里画。
  */
 export function drawTailHandle(
-  ctx: CanvasRenderingContext2D,
+  ctx: Ctx2D,
   x: number,
   yEnd: number,
   laneWidth: number,
@@ -285,7 +290,7 @@ export function drawTailHandle(
 
 /** 正在拉伸长条时，在其末端旁边显示的结束时间。 */
 export function drawTailTimeLabel(
-  ctx: CanvasRenderingContext2D,
+  ctx: Ctx2D,
   x: number,
   yEnd: number,
   text: string,
@@ -306,22 +311,29 @@ export function drawTailTimeLabel(
 }
 
 type OpaqueBounds = { left: number; top: number; right: number; bottom: number };
-const boundsCache = new WeakMap<HTMLImageElement, OpaqueBounds>();
+const boundsCache = new WeakMap<object, OpaqueBounds>();
 
 /**
  * 图片中非透明内容的最小包围盒。判定键素材经常带大量透明留白（尤其是箭头、环形），
  * 用可见像素而不是整图边界来缩放和对齐。
  */
-export function opaqueBounds(img: HTMLImageElement): OpaqueBounds {
+export function opaqueBounds(img: DrawableImage): OpaqueBounds {
   const hit = boundsCache.get(img);
   if (hit) return hit;
   const whole: OpaqueBounds = { left: 0, top: 0, right: img.width, bottom: img.height };
   let measured: OpaqueBounds | null = null;
   try {
-    const probe = document.createElement("canvas");
-    probe.width = img.width;
-    probe.height = img.height;
-    const brush = probe.getContext("2d", { willReadFrequently: true });
+    // 编辑器用 DOM 画布，worker 里没有 document，改用 OffscreenCanvas 作探针。
+    let brush: Ctx2D | null = null;
+    if (typeof document !== "undefined") {
+      const probe = document.createElement("canvas");
+      probe.width = img.width;
+      probe.height = img.height;
+      brush = probe.getContext("2d", { willReadFrequently: true });
+    } else if (typeof OffscreenCanvas !== "undefined") {
+      const probe = new OffscreenCanvas(img.width, img.height);
+      brush = probe.getContext("2d", { willReadFrequently: true });
+    }
     if (brush) {
       brush.drawImage(img, 0, 0);
       const pixels = brush.getImageData(0, 0, img.width, img.height).data;
@@ -360,8 +372,8 @@ export function opaqueBounds(img: HTMLImageElement): OpaqueBounds {
  * - up 时整体沿判定线上下翻转。
  */
 export function drawReceptor(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement,
+  ctx: Ctx2D,
+  img: DrawableImage,
   x: number,
   lineY: number,
   laneWidth: number,
@@ -418,7 +430,7 @@ export function laneFlashStrength(elapsed: number, reduced: boolean): number {
 
 /** 判定键命中时的光晕：从判定线向轨道外侧渐隐的一条渐变（叠加混合）。 */
 export function drawReceptorGlow(
-  ctx: CanvasRenderingContext2D,
+  ctx: Ctx2D,
   x: number,
   lineY: number,
   laneWidth: number,
@@ -443,16 +455,23 @@ export function drawReceptorGlow(
 
 /** 将图片或视频帧按 cover 方式（保持比例、裁去多余部分）画进目标矩形。 */
 export function drawCover(
-  ctx: CanvasRenderingContext2D,
-  img: HTMLImageElement | HTMLVideoElement,
+  ctx: Ctx2D,
+  img: DrawableImage | HTMLVideoElement,
   dx: number,
   dy: number,
   dw: number,
   dh: number,
 ) {
-  const video = img instanceof HTMLVideoElement;
-  const sourceW = video ? img.videoWidth : img.width;
-  const sourceH = video ? img.videoHeight : img.height;
+  let sourceW: number;
+  let sourceH: number;
+  if (typeof HTMLVideoElement !== "undefined" && img instanceof HTMLVideoElement) {
+    sourceW = img.videoWidth;
+    sourceH = img.videoHeight;
+  } else {
+    const still = img as DrawableImage;
+    sourceW = still.width;
+    sourceH = still.height;
+  }
   const sourceRatio = sourceW / sourceH;
   const destRatio = dw / dh;
   let cropW = sourceW;

@@ -34,6 +34,8 @@ struct SongDiff {
     od: f64,
     hp: f64,
     bpm: Option<f64>,
+    peak_bpm: Option<f64>,
+    span_ms: Option<f64>,
     preview_time_ms: u64,
     audio: Option<String>,
     bg: Option<String>,
@@ -223,6 +225,49 @@ fn diff_bpm(text: &str) -> Option<f64> {
     }
 }
 
+// Keep in sync with shared/chartSortMetrics.ts. No note list is allocated.
+fn chart_sort_metrics(text: &str) -> (Option<f64>, Option<f64>) {
+    let mut timing = false;
+    let mut objects = false;
+    let mut peak = 0.0_f64;
+    let mut first = f64::INFINITY;
+    let mut last = f64::NEG_INFINITY;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            timing = line.eq_ignore_ascii_case("[TimingPoints]");
+            objects = line.eq_ignore_ascii_case("[HitObjects]");
+            continue;
+        }
+        if line.is_empty() || line.starts_with("//") {
+            continue;
+        }
+        let mut cols = line.split(',').map(str::trim);
+        if timing {
+            let Some(beat) = cols.nth(1).and_then(|s| s.parse::<f64>().ok()) else { continue };
+            if beat > 0.0 && cols.nth(4) != Some("0") {
+                peak = peak.max(60000.0 / beat);
+            }
+        } else if objects {
+            let Some(start) = cols.nth(2).and_then(|s| s.parse::<f64>().ok()) else { continue };
+            let Some(kind) = cols.next().and_then(|s| s.parse::<u32>().ok()) else { continue };
+            if !start.is_finite() || kind & 129 == 0 {
+                continue;
+            }
+            first = first.min(start);
+            last = last.max(start);
+            if kind & 128 != 0 {
+                if let Some(tail) = cols.nth(1).and_then(|s| s.split(':').next())
+                    .and_then(|s| s.parse::<f64>().ok()).filter(|t| t.is_finite()) {
+                    last = last.max(tail);
+                }
+            }
+        }
+    }
+    let bpm = round2(peak);
+    let span = last - first;
+    ((bpm.is_finite() && bpm > 0.0).then_some(bpm), span.is_finite().then_some(span))
+}
+
 /// 背景图声明：第一个形如 `0,0,"文件名"` 的行。
 fn background_name(text: &str) -> Option<String> {
     for line in text.lines() {
@@ -319,7 +364,10 @@ fn scan_set(dir: &Path) -> Option<SongSet> {
             .filter(|path| path.is_file())
             .map(|path| asset_url(&path));
         let circle = number_or(&text, "CircleSize", 4.0);
+        let (peak_bpm, span_ms) = chart_sort_metrics(&text);
         diffs.push(SongDiff {
+            peak_bpm,
+            span_ms,
             file: name.clone(),
             name: field(&text, "Version"),
             keys: circle.round().max(1.0) as u32,
@@ -426,7 +474,7 @@ impl ScanState {
 /* ------------------------------ 曲库扫描缓存 ------------------------------ */
 
 /// 缓存结构版本：SongSet 字段或缓存规则变化时加一，旧缓存自动作废重扫。
-const SCAN_CACHE_VERSION: u32 = 1;
+const SCAN_CACHE_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1421,6 +1469,7 @@ struct LibraryAssetWrite {
 
 mod library_save;
 mod storyboard;
+mod video_save;
 
 /// 读取曲目目录下单个 .osu 的文本；拒绝路径穿越与经符号链接逃出曲库。
 #[tauri::command]
@@ -1821,6 +1870,7 @@ fn main() {
             let handle = app.handle().clone();
             window.on_window_event(move |event| {
                 if matches!(event, tauri::WindowEvent::Destroyed) {
+                    video_save::abort_active();
                     if let Some(panel) = handle.get_webview_window("splash") {
                         let _ = panel.destroy();
                     }
@@ -1864,7 +1914,10 @@ fn main() {
             ciel_store_save,
             ciel_store_location,
             ciel_store_relocate,
-            ciel_detect_bpm
+            ciel_detect_bpm,
+            video_save::ciel_video_file_begin,
+            video_save::ciel_video_file_chunk,
+            video_save::ciel_video_file_finish
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ciel");
@@ -1914,6 +1967,13 @@ mod tests {
         fs::create_dir(&root).unwrap();
         assert_eq!(read_store_pointer(&path).unwrap(), Some(root));
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn chart_sort_uses_red_points_and_last_release() {
+        let text = "[TimingPoints]\n0,500,4,1,0,100,1,0\n10,20,4,1,0,100,0,0\n20,250,4,1,0,100,1,0\n[HitObjects]\n64,192,3000,1,0\n192,192,1000,128,0,9000:0:0:0:0:";
+        assert_eq!(chart_sort_metrics(text), (Some(240.0), Some(8000.0)));
+        assert_eq!(chart_sort_metrics("[HitObjects]\n"), (None, None));
     }
 
     #[test]

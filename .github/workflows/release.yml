@@ -40,11 +40,14 @@ jobs:
       - run: npm ci --replace-registry-host=always --no-audit --no-fund
       - name: Build Windows x64 installer
         run: npm run build:installer
-      - name: Publish test release
+      - name: Publish Windows prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $installers = @(Get-ChildItem -Path src-tauri/target/installer/release/bundle/nsis -Filter '*-setup.exe' -File)
           if ($installers.Count -ne 1) { throw "Expected exactly one NSIS installer" }
           Copy-Item -LiteralPath $installers[0].FullName -Destination Ciel-Setup.exe
-          gh release create "$env:RELEASE_TAG" Ciel-Setup.exe --verify-tag --prerelease --title "Ciel $env:RELEASE_TAG" --notes "这是一个测试版本。"
+          $notes = "docs/releases/$env:RELEASE_TAG.md"
+          $options = @('--generate-notes')
+          if (Test-Path -LiteralPath $notes) { $options = @('--notes-file', $notes) }
+          gh release create "$env:RELEASE_TAG" Ciel-Setup.exe --verify-tag --prerelease --title "Ciel $env:RELEASE_TAG" @options

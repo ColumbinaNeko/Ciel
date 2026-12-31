@@ -41,7 +41,7 @@ export function useCoverTheme(url: string, automatic: boolean, performanceMode: 
     };
     image.onerror = () => setCover({ url: "" });
     image.src = url;
-    return () => { image.onload = image.onerror = null; };
+    return () => { image.onload = image.onerror = null; image.removeAttribute("src"); };
   }, [url, automatic, performanceMode]);
   useEffect(() => {
     if (!cover.previous) return;

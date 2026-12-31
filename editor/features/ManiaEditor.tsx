@@ -225,7 +225,7 @@ const EMPTY_DRAG_PICTURE =
       });
 
 /*
- * 每个难度会重新挂载这个组件，但上一张画过的背景图留在模块里：
+ * 难度切换时只保留到本轮挂载结束，退出编辑器后不再持有曲绘。
  * 同一张图重新进入时无需再等解码，既不闪也不重新淡入。
  * key 区分图片身份，url 用来确认解码结果仍对应现用地址。
  */
@@ -940,15 +940,31 @@ export function ManiaEditor(props: ManiaEditorProps) {
     const key = props.backgroundKey ?? url;
     // 只有图片身份相同（同一个 Blob）且 URL 没换（未被撤销）才复用解码结果。
     const retained = retainedBackdrop;
+    const release = (picture: HTMLImageElement) => {
+      picture.onload = picture.onerror = null;
+      if (backdropImgRef.current === picture) backdropImgRef.current = null;
+      const entry = retainedBackdrop;
+      if (entry?.img !== picture) {
+        picture.removeAttribute("src");
+        return;
+      }
+      // A synchronous remount claims the image with a fresh entry.
+      queueMicrotask(() => {
+        if (retainedBackdrop === entry) retainedBackdrop = null;
+      });
+    };
     if (retained && retained.key === key && retained.url === url) {
+      retainedBackdrop = { ...retained };
       backdropImgRef.current = retained.img;
       backdropBornAtRef.current = 0;
       invalidate();
-      return;
+      return () => release(retained.img);
     }
+    backdropImgRef.current = null;
+    invalidate();
     const picture = new Image();
-    picture.src = url;
     picture.onload = () => {
+      picture.onload = picture.onerror = null;
       if (latestRef.current.backgroundUrl !== url) return;
       retainedBackdrop = { key, url, img: picture };
       backdropImgRef.current = picture;
@@ -957,12 +973,15 @@ export function ManiaEditor(props: ManiaEditorProps) {
     };
     // 解码失败不留任何残留：轨道保留网格和蒙版，不显示上一个难度的图。
     picture.onerror = () => {
+      picture.onload = picture.onerror = null;
       if (latestRef.current.backgroundUrl !== url) return;
       retainedBackdrop = null;
       backdropImgRef.current = null;
       backdropBornAtRef.current = 0;
       invalidate();
     };
+    picture.src = url;
+    return () => release(picture);
   }, [props.backgroundUrl, props.backgroundKey, invalidate]);
 
   /* ------------------------------ 视频帧 ------------------------------ */

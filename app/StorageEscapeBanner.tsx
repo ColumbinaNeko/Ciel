@@ -1,7 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { hasStorageConflict, reloadDesktopStorage, subscribeStorageChange } from "./storage";
 import { translateApp, useAppLanguage } from "./i18n";
-import { exportBackup } from "../shared/backup";
 
 /** B10：桌面数据被另一个 Ciel 实例更新后的逃生条：导出当前内存数据 / 重新载入磁盘数据 / 放弃（本次保持只读）。
  *  只在外部变更冲突时出现；不存在永久锁死，导出走只读的内存存储。 */
@@ -25,7 +24,7 @@ export function StorageEscapeBanner() {
   const exportMemory = async () => {
     if (busy) return;
     setBusy(true);
-    try { await exportBackup(); setMessage(translateApp(lang, "storage.conflict.exported")); }
+    try { await (await import("../shared/backup")).exportBackup(); setMessage(translateApp(lang, "storage.conflict.exported")); }
     catch { setMessage(translateApp(lang, "storage.conflict.exportFailed")); }
     finally { setBusy(false); }
   };

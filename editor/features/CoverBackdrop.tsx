@@ -13,7 +13,8 @@ export function CoverBackdrop({ url, dimBackground = 0, backgroundBlur = 0, extr
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !url) return;
+    if (!canvas) return;
+    if (!url) { canvas.width = canvas.height = 0; return; }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     let image: HTMLImageElement | null = null;
@@ -98,6 +99,10 @@ export function CoverBackdrop({ url, dimBackground = 0, backgroundBlur = 0, extr
     raf = requestAnimationFrame(tick);
     return () => {
       live = false;
+      img.onload = null;
+      img.removeAttribute("src");
+      image = null;
+      canvas.width = canvas.height = 0;
       cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", move, { capture: true });
     };

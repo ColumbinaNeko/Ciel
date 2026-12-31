@@ -1,7 +1,6 @@
 import { isDesktop } from "../../app/capabilities";
 import { useEffect, useRef, useState } from "react";
 import { setAppLanguage, useAppLanguage } from "../../app/i18n";
-import { exportBackup, restoreBackup } from "../../shared/backup";
 import { isEditorDirty } from "../../editor/lib/dirtyGuard";
 import { isFileStorageEnabled } from "../../app/storage";
 import { getStorageLocationInfo, pickStorageBaseDir, relocateStorage, type StorageLocationInfo } from "../../app/storageLocation";
@@ -55,7 +54,7 @@ export default function GeneralSection({ settings, update, embedded = false, onB
   const handleBackupExport = async () => {
     if (backupBusy) return;
     setBackupBusy(true); setBackupMessage(null);
-    try { await exportBackup(); } catch { setBackupMessage(ts("general.backup.failed")); }
+    try { await (await import("../../shared/backup")).exportBackup(); } catch { setBackupMessage(ts("general.backup.failed")); }
     setBackupBusy(false);
   };
   const handleBackupImport = async (file: File | undefined) => {
@@ -64,7 +63,7 @@ export default function GeneralSection({ settings, update, embedded = false, onB
     if (embedded && isEditorDirty() && !window.confirm(ts("general.editorDirtyConfirm"))) return;
     setBackupBusy(true); setBackupMessage(null);
     try {
-      await restoreBackup(file);
+      await (await import("../../shared/backup")).restoreBackup(file);
       setBackupMessage(ts("general.backup.restored"));
       window.setTimeout(() => window.location.reload(), 600);
     } catch (error) {

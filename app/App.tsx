@@ -1,7 +1,7 @@
 import { AboutDialog } from "./AboutDialog";
 import { ExitDialog } from "../shared/ExitDialog";
 import { composing, controlOwnsKey, isTextEntryTarget } from "../shared/keyboardScope";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { SongSet, Diff } from "../main/types";
 import { translateApp, useAppLanguage, type AppMessageKey } from "./i18n";
@@ -13,14 +13,13 @@ import { useProjectActions } from "../main/mapping/useProjectActions";
 import { commitLocalProjects, loadLocalProjects } from "../main/mapping/localProjects";
 import { media } from "../media";
 import { PlayerBar } from "../main/player/PlayerBar";
-import SettingsPage, { loadCielSettings, updateCielSettings, useCielSettings } from "../main/settings";
+import { loadCielSettings, updateCielSettings, useCielSettings } from "../shared/settings";
 import LibraryPalette from "./LibraryPalette";
 import type { LibraryCommand } from "./libraryCommands";
 import { libraryActionForCode } from "./libraryKeybinds";
 import { SideNav } from "../main/shell/SideNav";
 import MappingPage from "../main/mapping/MappingPage";
 import Inspector, { InspectorToggle, type InspectorMode } from "../main/inspector";
-import EditorShell from "../editor";
 import { StorageEscapeBanner } from "./StorageEscapeBanner";
 import { isStorageReadOnly } from "./storage";
 import { useRelay, type RelayInput } from "../editor/hooks/useRelay";
@@ -41,6 +40,9 @@ import { PlaylistPicker, type PickerAnchor } from "../main/PlaylistPicker";
 import { createPlaylist, renamePlaylist, deletePlaylist, addFolderToPlaylist, toggleFolderInPlaylist, removeFolderFromPlaylist, nextPlaylistName } from "../main/playlists";
 import type { Playlist } from "../main/playlists";
 import "../main/styles.css";
+
+const EditorShell = lazy(() => import("../editor"));
+const SettingsPage = lazy(() => import("../main/settings/SettingsPage"));
 
 type Notice = { kind: "ok" | "error" | "info"; text: string };
 type PickedFile = { file: File; path: string };
@@ -510,7 +512,7 @@ export default function App() {
   const index = useMemo(() => buildSongIndex(sets), [sets]);
   /** 真正命中当前已加载集合的收藏数：旧歧义/未迁移的裸键不计入界面显示。 */
   const likedCount = useMemo(() => sets.filter((x) => favs.has(setKey(x))).length, [sets, favs]);
-  const { view, setView, query, setQuery, keyFilter, setKeyFilter, favOnly, setFavOnly, hasBgOnly, setHasBgOnly, hasAudioOnly, setHasAudioOnly, sortKey, setSortKey, layout, setLayout, visible, artistGroups } = useLibraryFilters(index, favs, recentEdits);
+  const { view, setView, query, setQuery, keyFilter, setKeyFilter, favOnly, setFavOnly, hasBgOnly, setHasBgOnly, hasAudioOnly, setHasAudioOnly, sortKey, setSortKey, descending, setDescending, layout, setLayout, visible, artistGroups } = useLibraryFilters(index, favs, recentEdits);
   // 主曲库列表（谱面集视图）只挂载视口附近的几十行；行高按 folder 实测缓存，未测的按「主行 + 难度子行」估算。
   const vlist = useVirtualRows({
     count: visible.length,
@@ -520,7 +522,7 @@ export default function App() {
       return (layout === "compact" ? 34 : 48) + (showDiffs ? song.diffs.length * 32 + 3 : 0);
     },
     clearKey: layout + "|" + showDiffs,
-    orderKey: [view, sortKey, query, keyFilter, favOnly, hasBgOnly, hasAudioOnly, favs.size, visible.length, visible[0]?.folder ?? "", visible[visible.length - 1]?.folder ?? ""].join("|"),
+    orderKey: [view, sortKey, descending, query, keyFilter, favOnly, hasBgOnly, hasAudioOnly, favs.size, visible.length, visible[0]?.folder ?? "", visible[visible.length - 1]?.folder ?? ""].join("|"),
   });
   const mediaSnap = useSyncExternalStore(subscribeAppMedia, appMediaView);
   // 「最近播放」= 最近播放过的 50 个音频（按 audioKey 去重，存 localStorage），不是播放顺序队列。
@@ -588,14 +590,17 @@ export default function App() {
   useEffect(() => {
     setLibChart(null);
     if (scene !== "library" || !relay.enabled || !activeSet || !libDiff) return;
-    let alive = true;
+    const controller = new AbortController();
     const key = libKey;
-    loadChartFor(activeSet.source, activeSet.folder, libDiff.file).then((text) => {
-      if (!alive) return;
-      setLibChart({ key, text });
-      relay.changed.current = Date.now();
-    }).catch(() => { if (alive) setLibChart(null); });
-    return () => { alive = false; };
+    // Native chart reads cannot be interrupted after dispatch. Skip transient selections.
+    const timer = window.setTimeout(() => {
+      loadChartFor(activeSet.source, activeSet.folder, libDiff.file, controller.signal).then((text) => {
+        if (controller.signal.aborted) return;
+        setLibChart({ key, text });
+        relay.changed.current = Date.now();
+      }).catch(() => { if (!controller.signal.aborted) setLibChart(null); });
+    }, 100);
+    return () => { window.clearTimeout(timer); controller.abort(); };
   }, [scene, relay.enabled, activeSet, libDiff, libKey]);
 
   // 曲库高亮跟随实际播放：trackId 变化（自动下一首、上一首/下一首、进/出编辑器）才同步；纯方向键浏览不触发。
@@ -637,7 +642,7 @@ export default function App() {
     media.setQueue(tracks);
   }, [visible]);
 
-  useEffect(() => { setGridShown(GRID_PAGE); }, [view, layout, sortKey, query, keyFilter, favOnly, hasBgOnly, hasAudioOnly]);
+  useEffect(() => { setGridShown(GRID_PAGE); }, [view, layout, sortKey, descending, query, keyFilter, favOnly, hasBgOnly, hasAudioOnly]);
 
   const showAllSongs = () => {
     setMappingOpen(false);
@@ -950,12 +955,18 @@ export default function App() {
     </div>
   );
 
+  const loadingView = (
+    <div role="status" style={{ display: "grid", placeItems: "center", height: "100%", color: "#aab5cf" }}>
+      {tr("titlebar.loading").replace("·", "").trim()}
+    </div>
+  );
   if (scene === "editor") {
     return (
       <>
         <DesktopWindowGuard />
         <StorageEscapeBanner />
         {settingsOpen && noticeView}
+        <Suspense fallback={loadingView}>
         <EditorShell
           onExit={() => { setSettingsOpen(false); setScene("library"); }}
           set={activeSet}
@@ -963,7 +974,7 @@ export default function App() {
           legacyRateDraftsAllowed={!activeSet || sets.filter((s) => s.folder === activeSet.folder).length <= 1}
           onSelectDiff={(d) => setSelected((prev) => (prev ? { ...prev, diff: d } : prev))}
           onOpenSettings={() => setSettingsOpen(true)}
-          settingsSlot={settingsOpen ? <SettingsPage embedded onBack={() => setSettingsOpen(false)} backLabel={tr("editor.backToEditor")} /> : null}
+          settingsSlot={settingsOpen ? <Suspense fallback={loadingView}><SettingsPage embedded onBack={() => setSettingsOpen(false)} backLabel={tr("editor.backToEditor")} /></Suspense> : null}
           relaySource={relaySource}
           relayChanged={relay.changed}
           onSaveSet={async (saved, activeFile, writes, base, editorSet) => {
@@ -1065,6 +1076,7 @@ export default function App() {
             return true;
           }}
         />
+        </Suspense>
       </>
     );
   }
@@ -1110,7 +1122,7 @@ export default function App() {
           </div>
         </aside>
         <main className="cm-main">
-          <SettingsPage onBack={() => setSettingsOpen(false)} />
+          <Suspense fallback={loadingView}><SettingsPage onBack={() => setSettingsOpen(false)} /></Suspense>
         </main>
       </div>
       </>
@@ -1190,10 +1202,23 @@ export default function App() {
               <select aria-label={tr("sort.aria")} value={sortKey} onChange={(e) => setSortKey(e.target.value as SortChoice)}>
                 <option value="default">{tr("sort.default")}</option>
                 <option value="name">{tr("sort.name")}</option>
+                <option value="artist">{tr("sort.artist")}</option>
+                <option value="creator">{tr("sort.creator")}</option>
+                <option value="bpm">{tr("sort.bpm")}</option>
+                <option value="spanMs">{tr("sort.length")}</option>
+                <option value="od">OD</option>
+                <option value="diffCount">{tr("sort.diffCount")}</option>
                 <option value="updated">{tr("sort.updated")}</option>
                 <option value="keys">{tr("sort.keys")}</option>
               </select>
             </label>
+            {sortKey !== "default" && (
+              <button type="button" className="cm-sort-direction" onClick={() => setDescending(d => !d)}
+                title={tr(descending ? "sort.toAsc" : "sort.toDesc")}
+                aria-label={tr(descending ? "sort.toAsc" : "sort.toDesc")}>
+                {descending ? "↓" : "↑"}
+              </button>
+            )}
             <span className="cm-layout-switch">{LAYOUTS.map(([id, label]) => <button key={id} type="button" className={layout === id ? "cm-chip on" : "cm-chip"} onClick={() => setLayout(id)}>{label}</button>)}</span>
           </div>
           )}

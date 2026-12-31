@@ -1,5 +1,6 @@
 /** 项目工作流动作：新建 / 合谱 / 格式转换 / 马拉松 / 格式导入导出。
  * 由 app 壳注入 setState 回调，自己只负责曲目数据的读写与本机持久化。 */
+import { chartSortMetrics } from "../../shared/chartSortMetrics";
 import { useCallback } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import type { Diff, SongSet } from "../../app/contracts/model";
@@ -33,7 +34,9 @@ export function useProjectActions({ setLocalSets, localSetsRef, setSelected, set
   const tr = useCallback((key: AppMessageKey, params?: Record<string, string | number>) => translateApp(appLang, key, params), [appLang]);
   const addSet = async (set: SongSet, texts: string[]) => {
     // 新建/导入/合谱都是本地项目，来源固定为 local（不随曲库扫描结果写回原曲库）。
-    const localSet: SongSet = { ...set, source: { kind: "local" } };
+    const localSet: SongSet = { ...set, source: { kind: "local" },
+      diffs: set.diffs.map((diff, i) => ({ ...diff, ...chartSortMetrics(texts[i] ?? "") })),
+    };
     const next = [localSet, ...localSetsRef.current];
     const writes = localSet.diffs.map(({file}, i) => ({folder:localSet.folder, file, text:texts[i]}));
     if (!await commitLocalProjects(next, writes)) {

@@ -221,3 +221,5 @@
 :where(.ce-root) .ce-menu-item.is-danger:hover:not(:disabled),
 :where(.ce-root) .ce-menu-item.is-danger:focus-visible:not(:disabled) { color: #fecdd3; }
 :where(.ce-root) .ce-menu-sep { height: 1px; margin: 5px 6px; background: rgb(255 255 255 / 7%); }
+
+.ce-chart-image { max-width: 960px; }

@@ -988,6 +988,35 @@ async function runSuites(mediaMod, libraryMod) {
     {
       name: "MediaService 起播定位与 seek 结果（F4/F5）",
       tests: [
+        t("切歌、停止和销毁后不继承旧音源的定位等待", () => {
+          const { service } = makeRig();
+          service.play(makeTrack("a"));
+          service.seek(4000);
+          assert.equal(service.isSeekInFlight(), true);
+          service.play(makeTrack("b"));
+          assert.equal(service.isSeekInFlight(), false);
+          service.seek(3000);
+          service.stop();
+          assert.equal(service.isSeekInFlight(), false);
+          service.play(makeTrack("c"));
+          service.seek(2000);
+          service.dispose();
+          assert.equal(service.isSeekInFlight(), false);
+        }),
+        t("预听失败后丢弃迟到的元数据起播请求，允许手动重试", async () => {
+          const rig = makeRig();
+          rig.service.play(makeTrack("broken"), { startAtMs: 5000 });
+          const audio = rig.created[0];
+          audio.error = { code: 3, message: "decode failed" };
+          audio.emit("error");
+          assert.equal(rig.service.getSnapshot().error, "decode failed");
+          audio.error = null;
+          audio.emit("loadedmetadata");
+          assert.equal(audio.playCalls, 0);
+          rig.service.toggle();
+          await flush();
+          assert.equal(audio.playCalls, 1);
+        }),
         t("F4: 元数据未就绪时 play({startAtMs}) 先记 pendingSeek，loadedmetadata 落位后才开始播放", async () => {
           const rig = makeRig();
           const { service } = rig;
@@ -1329,6 +1358,26 @@ async function runSuites(mediaMod, libraryMod) {
     {
       name: "main/library 排序与选择",
       tests: [
+        t("曲库新排序：取难度最大值，双向排序缺值置底，并列稳定", () => {
+          const rows = [
+            { folder: "a", creator: "Z", diffs: [{ bpm: 100, od: 0 }, { bpm: 190, od: 8 }] },
+            { folder: "b", creator: "A", diffs: [{ bpm: 160, od: 0 }] },
+            { folder: "c", creator: "A", diffs: [{ bpm: null, od: 9 }] },
+          ];
+          const order = (key, desc) => idsOf(sortSongs(rows, key, undefined, desc));
+          rows[0].diffs[0].spanMs = 8000;
+          rows[2].diffs[0].spanMs = 0;
+          assert.deepEqual(order("spanMs"), ["c", "a", "b"]);
+          assert.deepEqual(order("spanMs", true), ["a", "c", "b"]);
+          assert.deepEqual(order("creator"), ["b", "c", "a"]);
+          assert.deepEqual(order("bpm"), ["b", "a", "c"]);
+          assert.deepEqual(order("bpm", true), ["a", "b", "c"]);
+          rows[1].diffs[0].peakBpm = 240;
+          assert.deepEqual(order("bpm"), ["a", "b", "c"]);
+          assert.deepEqual(order("od"), ["b", "a", "c"]);
+          assert.deepEqual(order("diffCount", false), ["b", "c", "a"]);
+          assert.deepEqual(idsOf(rows), ["a", "b", "c"]);
+        }),
         t("sortSongs updated：降序、并列稳定、不修改输入", () => {
           const songs = makeLibraryFixture();
           const original = songs.slice();

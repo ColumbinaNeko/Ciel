@@ -5,7 +5,7 @@ import type { RelayInput } from "./hooks/useRelay";
 import { ExitDialog } from "../shared/ExitDialog";
 /** Ciel 编辑器壳：把画布 / 时间轴 / 技能分布 / 左右栏 / 传输条组装到媒体单例与曲库数据上。
  *  依赖注入都在这里完成，子模块只拿自己需要的回调与状态。 */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { exitEditor, media, type MediaTrack } from "../media";
 import type { SongDiff, SongSet } from "../app/contracts/model";
@@ -72,8 +72,9 @@ import { Button } from "./components/ui/Controls";
 import { Menu } from "./components/ui/Menu";
 import { exportChartText, downloadBlobFile, type ChartExportKind } from "./lib/chartExport";
 import { saveEditedSet } from "./lib/saveEditedSet";
-import { buildBackupBlob } from "../shared/backup";
 import { PresetBrowserModal } from "./features/PresetBrowserModal";
+import type { VideoExportSource } from "./render/videoExport";
+import { videoBodyMs } from "./render/timeline";
 import { PpCounter } from "./features/PpCounter";
 import { useCielSettings, updateCielSettings, type CielSettings } from "../shared/settings";
 import { TimingView } from "./features/TimingView";
@@ -85,6 +86,9 @@ import { canSwapReference, mergeReferenceSnapshot, type ReferenceSnapshot } from
 import { applySetAssetNames, collectEditedTexts as collectEditedDocumentTexts, editorDocTag, suiteWithCreatedDiffs } from "./lib/documentCollect";
 import { useEditorBookmarks } from "./hooks/useEditorBookmarks";
 import "./styles/index.css";
+
+const ChartImageModal = lazy(() => import("./features/ChartImageModal"));
+const VideoExportModal = lazy(() => import("./features/VideoExportModal").then(m => ({ default: m.VideoExportModal })));
 
 export type EditorShellProps = {
   /** 场景已交还给 media 之后，由外层切回曲库界面。 */
@@ -828,6 +832,9 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
   const [mapCheckOpen, setMapCheckOpen] = useState(false);
   const [presetOpen, setPresetOpen] = useState(false);
   const [notice, setNotice] = useState<{ title: string; body: string } | null>(null);
+  const [imageOpen, setImageOpen] = useState(false);
+  // Defer first mount, then retain dialog options across close/reopen.
+  const [videoExportOpen, setVideoExportOpen] = useState<boolean | null>(null);
   const [exitPrompt, setExitPrompt] = useState(false);
   /** 本次退出确认是否来自桌面关窗（true 时保存 / 丢弃后销毁窗口，而不只是回曲库）。 */
   const closeAfterExitRef = useRef(false);
@@ -1560,6 +1567,47 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
     beatmapId: (activeMapPatch?.diff.beatmapId as string | undefined) ?? chart?.beatmapId ?? "",
   };
 
+  /* 导出视频的数据快照：正片沿用编辑器当前显示设置（轨道、压暗、背景模糊等）。 */
+  const videoExportAudioUrl = designAudio?.url ?? expectedTrack?.audioUrl ?? "";
+  const videoExportSrc: VideoExportSource | null = currentDocReady && editStore ? {
+    notes: notes as ManiaNote[],
+    keyCount: keys,
+    timingPoints,
+    startMs: stats?.firstMs ?? 0,
+    bodyMs: stats ? videoBodyMs(stats.spanMs) : 0,
+    rate: timeScale,
+    upscroll: settings.upscroll === true,
+    hitPosition: settings.playfieldHitPosition,
+    svPreview: settings.svPreview === true,
+    // 成片落速固定 31（不再沿用编辑器里当前拉杆值）。
+    scrollSpeed: 31,
+    noteHeightScale: settings.noteHeightScale,
+    longNoteBodyScale: settings.longNoteBodyScale,
+    dimBackground: settings.dimBackground,
+    backgroundBlur: settings.backgroundBlur ?? 0,
+    snapColours: cielSettings.snapColouredNotes,
+    laneColourScheme: cielSettings.colourblindLanes ? "colourblind" : "default",
+    backgroundUrl: designBgUrl || null,
+    audioUrl: videoExportAudioUrl,
+    info: {
+      title: (mapSettingsMeta.titleUnicode || mapSettingsMeta.title || "").trim(),
+      artist: (mapSettingsMeta.artistUnicode || mapSettingsMeta.artist || "").trim(),
+      difficulty: mapSettingsDiff.name.trim() || diffName,
+      credit: mapSettingsMeta.creator.trim() ? t("video.mappedBy", { name: mapSettingsMeta.creator.trim() }) : "",
+      sub: [
+        bpmLabel ? bpmLabel + " BPM" : "",
+        keys + "K",
+        t("video.noteCount", { count: notes.length }),
+      ].filter(Boolean).join(" · "),
+    },
+    defaultFileName: (mapSettingsMeta.titleUnicode || mapSettingsMeta.title || title || "ciel") + " - " + diffName,
+  } : null;
+  const videoExportBlocked = !currentDocReady ? null
+    : notes.length === 0 ? t("video.disabledNoNotes")
+    : !videoExportAudioUrl.trim() ? t("video.disabledNoAudio")
+    : Math.abs(timeScale - 1) > 1e-6 ? t("video.disabledRate")
+    : null;
+
   // 把当前编辑文档登记为全局 Relay 的输入源；Relay 的开关在 App 主界面，服务不随退出编辑器而停止。
   useEffect(() => {
     if (!relaySource) return;
@@ -1711,7 +1759,10 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
                 { label: t("file.exportQua"), disabled: !editStore, onClick: () => { void exportCurrentChart("qua"); } },
                 { label: t("file.exportMc"), disabled: !editStore, onClick: () => { void exportCurrentChart("mc"); } },
                 { separator: true },
-                { label: t("file.backups"), onClick: () => { void buildBackupBlob().then((blob) => downloadBlobFile("ciel-backup.zip", blob)).catch(() => {}); } },
+                { label: t("file.exportImage"), disabled: !videoExportSrc || !notes.length, onClick: () => setImageOpen(true) },
+                ...(isDesktop() ? [{ label: t("file.exportVideo"), disabled: !editStore || !currentDocReady, onClick: () => setVideoExportOpen(true) }] : []),
+                { separator: true },
+                { label: t("file.backups"), onClick: () => { void import("../shared/backup").then(m => m.buildBackupBlob()).then((blob) => downloadBlobFile("ciel-backup.zip", blob)).catch(() => {}); } },
                 { separator: true },
                 { label: t("file.openText"), disabled: !editStore, onClick: () => {
                   const text = serializeCurrent();
@@ -2038,6 +2089,22 @@ export function EditorShell({ onExit, set: songSet = null, diff = null, onSelect
         }}>
           <p className="text-sm leading-relaxed text-slate-300">{notice.body}</p>
         </Modal>
+      )}
+      {imageOpen && videoExportSrc && (
+        <Suspense fallback={null}>
+          <ChartImageModal source={videoExportSrc} onClose={() => setImageOpen(false)} />
+        </Suspense>
+      )}
+      {isDesktop() && videoExportOpen !== null && (
+        <Suspense fallback={null}>
+          <VideoExportModal
+            open={videoExportOpen}
+            onClose={() => setVideoExportOpen(false)}
+            source={videoExportSrc}
+            disabledReason={videoExportBlocked}
+            onDone={() => setNotice({ title: t("video.title"), body: t("video.saved") })}
+          />
+        </Suspense>
       )}
       {mapCheckOpen && RegisteredMapCheckPanel && (
         <Modal open title={t("nav.mapCheck")} onClose={() => setMapCheckOpen(false)}>

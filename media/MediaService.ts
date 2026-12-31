@@ -174,10 +174,8 @@ export class MediaService {
         : 0;
     const url = track.audioUrl?.trim() ?? "";
 
+    this.resetSourceSeek();
     if (url.length === 0) {
-      this.pendingSeekMs = null;
-      this.pendingStartToken = null;
-      this.clearPendingSeekRetry();
       const previous = this.audio;
       if (previous) {
         try {
@@ -192,9 +190,6 @@ export class MediaService {
     }
 
     const audio = this.ensureAudio();
-    this.pendingStartToken = null;
-    this.pendingSeekMs = null;
-    this.clearPendingSeekRetry();
     try {
       audio.pause();
     } catch {
@@ -268,9 +263,7 @@ export class MediaService {
   /** 停止播放并清空曲目、进度、错误与 owner；音量保留。 */
   stop(): void {
     this.token++;
-    this.pendingSeekMs = null;
-    this.pendingStartToken = null;
-    this.clearPendingSeekRetry();
+    this.resetSourceSeek();
     const audio = this.audio;
     if (audio) {
       try {
@@ -528,9 +521,7 @@ export class MediaService {
   /** 解绑当前音频元素并清空状态；之后仍可再次 play（会重新创建元素）。 */
   dispose(): void {
     this.token++;
-    this.pendingSeekMs = null;
-    this.pendingStartToken = null;
-    this.clearPendingSeekRetry();
+    this.resetSourceSeek();
     const audio = this.audio;
     if (audio) {
       this.unbind(audio);
@@ -648,6 +639,9 @@ export class MediaService {
     if (!audio) return;
     const mediaError = audio.error;
     if (!mediaError) return; // 切换音源后迟到的旧 error 事件
+    // Invalidate the outstanding play promise and any metadata-delayed start.
+    this.token++;
+    this.resetSourceSeek();
     const message = mediaError.message || (typeof mediaError.code === "number" ? `media-error-${mediaError.code}` : "media-error");
     this.commit({ ...this.snapshot, playing: false, error: message });
   };
@@ -660,6 +654,13 @@ export class MediaService {
   };
 
   // ---- 内部辅助 ----
+
+  private resetSourceSeek(): void {
+    this.seekInFlightUntil = 0;
+    this.pendingSeekMs = null;
+    this.pendingStartToken = null;
+    this.clearPendingSeekRetry();
+  }
 
   private clearPendingSeekRetry(): void {
     if (this.pendingSeekRetryTimer !== null) {

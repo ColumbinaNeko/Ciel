@@ -1,0 +1,27 @@
+.ce-video-export { max-width: 790px; container-type: inline-size; }
+.ve-layout { display: grid; grid-template-columns: minmax(0,1fr) minmax(340px,1fr); gap: 22px; align-items: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ve-preview { min-width: 0; }
+.ve-preview canvas { display: block; width: 100%; aspect-ratio: 16/9; background: #10121a; border-radius: 10px; margin-bottom: 10px; }
+.ve-preview strong, .ve-preview small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ve-layout small, .ve-hint { font-size: 12px; color: #abb5c9; line-height: 1.6; }
+.ve-options, .ve-job { display: grid; gap: 12px; min-width: 0; }
+.ve-options > div, .ve-line { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.ve-options .ui-segment[aria-selected="true"], .ve-options [role="switch"][aria-checked="true"] { background: rgb(var(--ce-accent-rgb,124,147,232) / 35%); color: #fff; }
+.ve-job .ve-line > span:only-of-type { color: #c7d3f4; }
+.ve-options .ui-segment { font-size: 12px; padding-inline: 8px; }
+.ve-summary { border-top: 1px solid var(--ce-line); padding-top: 13px; color: #bbc5d8; font-size: 12px; }
+.ve-job strong { font-size: 30px; font-weight: 600; }
+.ve-meter { height: 6px; background: rgb(255 255 255 / 10%); border-radius: 8px; overflow: hidden; }
+.ve-meter > div { height: 100%; background: rgb(var(--ce-accent-rgb,124,147,232)); transition: width 160ms linear; }
+.ve-hint { margin: 14px 0 0; }
+.ve-warning { margin-top: 10px; padding: 10px; border-radius: 8px; background: #efb05415; color: #ffd699; font-size: 13px; overflow-wrap: anywhere; }
+@container (max-width: 655px) {
+  .ve-layout { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .ve-preview canvas { max-width: 320px; margin-inline: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .ve-meter > div { transition: none; } }
+.ve-clips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.ve-clips small { margin-right: auto; font-variant-numeric: tabular-nums; }
+.ve-clips button { border-radius: 7px; padding: 5px 9px; font-size: 12px; background: rgb(255 255 255 / 6%); color: #d9dfef; }
+.ve-clips button:is(:hover,:focus-visible,[aria-pressed="true"]):enabled { background: rgb(var(--ce-accent-rgb,124,147,232) / 30%); color: white; }
+.ve-clips button:disabled { opacity: .4; }

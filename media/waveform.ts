@@ -86,7 +86,7 @@ export async function decodeWaveform(
   consumer: WaveformConsumer = WAVEFORM_DEFAULT_CONSUMER,
 ): Promise<WaveformData | null> {
   const source = url?.trim();
-  if (!source) return null;
+  if (!source) { detach(consumer); return null; }
   const key = buckets + "|" + source;
   const existing = cache.get(key);
   if (existing) {
@@ -103,6 +103,9 @@ export async function decodeWaveform(
   cache.set(key, entry);
   const job = (async (): Promise<WaveformData | null> => {
     try {
+      // Avoid retaining whole compressed tracks behind a non-cancellable decoder.
+      await decoding;
+      if (signal.aborted) return null;
       const response = await fetch(source, { signal });
       if (!response.ok || signal.aborted) return null;
       const bytes = await response.arrayBuffer();

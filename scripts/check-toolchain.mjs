@@ -14,12 +14,12 @@ if (process.argv.includes('--binary')) {
   const host = /^host: (.+)$/m.exec(rust)?.[1]
   const version = /^release: (.+)$/m.exec(rust)?.[1]
   const pinned = /channel\s*=\s*"([^"]+)"/.exec(read('rust-toolchain.toml'))?.[1]
-  if (host !== 'x86_64-pc-windows-msvc' || version + '-' + host !== pinned) throw Error('Expected Rust ' + pinned)
+  if (host !== 'x86_64-pc-windows-msvc' || version !== pinned) throw Error('Expected Rust ' + pinned + '-x86_64-pc-windows-msvc')
   const npm = JSON.parse(read('package.json')).packageManager
   const node = read('.node-version')
   const actual = process.env.npm_config_user_agent?.split(' ')[0]
   if (process.versions.node !== node || actual !== npm.replace('@', '/')) {
     throw Error('Expected Node ' + node + ' and ' + npm + '. See docs/BUILD.md.')
   }
-  console.log('Node', node, npm, 'Rust', pinned)
+  console.log('Node', node, npm, 'Rust', version + '-' + host)
 }

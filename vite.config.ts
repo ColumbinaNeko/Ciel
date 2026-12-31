@@ -1,3 +1,4 @@
+import { chartSortMetrics } from "./shared/chartSortMetrics";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
@@ -30,7 +31,7 @@ function devSongs(): Plugin {
       const tp = text.match(/^\[TimingPoints\]\s*\n([^\n]+)/m);
       if (tp) { const cols = tp[1].split(","); const bl = Number(cols[1]); if (bl > 0 && cols[6] !== "0") diffBpm = Math.round((60000 / bl) * 100) / 100; }
       const audioOk = !!audioName && fs.existsSync(path.join(dir, audioName));
-      diffs.push({ file: f, name: g("Version"), keys: Math.round(Number(g("CircleSize") || 4)), od: Number(g("OverallDifficulty") || 0), hp: Number(g("HPDrainRate") || 0), bpm: diffBpm, previewTimeMs, audio: audioOk ? "api/assets/" + encodeURIComponent(folder) + "/" + audioName.split("/").map(encodeURIComponent).join("/") : null, bg: bgName ? "api/assets/" + encodeURIComponent(folder) + "/" + bgName.split("\\").join("/").split("/").map(encodeURIComponent).join("/") : null });
+      diffs.push({ ...chartSortMetrics(text), file: f, name: g("Version"), keys: Math.round(Number(g("CircleSize") || 4)), od: Number(g("OverallDifficulty") || 0), hp: Number(g("HPDrainRate") || 0), bpm: diffBpm, previewTimeMs, audio: audioOk ? "api/assets/" + encodeURIComponent(folder) + "/" + audioName.split("/").map(encodeURIComponent).join("/") : null, bg: bgName ? "api/assets/" + encodeURIComponent(folder) + "/" + bgName.split("\\").join("/").split("/").map(encodeURIComponent).join("/") : null });
       if (!bpm) { const tm = text.match(/^TimingPoints[\s\S]*?\n[^\n]*?,([\d.]+),[\d.]+,/m); if (tm) bpm = Number(tm[1]); }
     }
     return {

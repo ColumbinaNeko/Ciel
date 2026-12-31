@@ -22,4 +22,8 @@ Ciel 是 Windows 上的本地 osu!mania 曲库管理与谱面编辑器。无需�
 
 在「关于」检查更新。更新前到「设置 → 通用 → 存储与备份」导出备份，另行备份原曲库和外部媒体。保存并退出 Ciel 后运行新版安装包。使用自定义数据目录时，请保留原目录和位置配置。
 
+## 致谢
+
+感谢 **DeepSeek** 与 **GPT-6.3 Astra** 陪 Ciel 打怪——虽然它们都没碰过键盘：一个凌晨三点还在给不存在的 bug 写三页分析，一个总提前一个版本知道该修什么。
+
 [使用指南](docs/USAGE.md) · [Windows 构建](docs/BUILD.md) · [开发与测试](docs/WORKFLOW.md) · [MIT 许可证](LICENSE)

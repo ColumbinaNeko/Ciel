@@ -1,3 +1,4 @@
+import { chartSortMetrics } from "../../shared/chartSortMetrics";
 import type { SongDiff, SongSet } from "./model";
 import { translateApp, type AppMessageKey } from "../../app/i18n";
 import { getAppLanguage } from "../../shared/language";
@@ -109,6 +110,7 @@ export function parseOsuFile(fileName: string, rawText: string, lastModified?: n
   const bpm = firstBeatLength !== null ? Math.round((60000 / firstBeatLength) * 100) / 100 : null;
 
   const diff: SongDiff = {
+    ...chartSortMetrics(text),
     file: base,
     name: version,
     keys,

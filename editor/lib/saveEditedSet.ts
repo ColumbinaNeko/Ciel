@@ -1,4 +1,5 @@
 /** 退出并保存：先显式写入当前难度（含新生成的 Rate 难度），再复制同谱面集其它难度原文；任何一步失败都拒绝不完整项目。 */
+import { chartSortMetrics } from "../../shared/chartSortMetrics";
 import type { SongDiff, SongSet, SongSetDesign } from "../../app/contracts/model";
 import { loadChartFor, storeLocalChart } from "../../app/capabilities";
 import type { loadChart as LegacyLoadChart } from "../../app/capabilities";
@@ -112,6 +113,7 @@ export async function saveEditedSet(input: SaveEditedSetInput, io?: SaveEditedSe
       keys: parsed?.keys ?? p.d.keys,
       od: parsed?.od ?? p.d.od,
       hp: parsed?.hp ?? p.d.hp,
+      ...chartSortMetrics(p.text),
       previewTimeMs: parsed ? parsed.previewTimeMs : p.d.previewTimeMs ?? null,
       bpm: parsed?.bpmMin ?? p.d.bpm ?? null,
     });
