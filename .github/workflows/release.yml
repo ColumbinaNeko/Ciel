@@ -23,6 +23,13 @@ jobs:
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
+      - name: Restore packaging fix for the original beta.1 tag
+        if: github.event_name == 'workflow_dispatch' && inputs.tag == 'v1.0.0-beta.1' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          git fetch --no-tags origin "71d9d6a116e37992dc7973eae97c67322e3b2020"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git restore --source="71d9d6a116e37992dc7973eae97c67322e3b2020" --worktree -- scripts/bundle-installer.mjs
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
